@@ -3,11 +3,7 @@ import { ref, onMounted, onBeforeUnmount } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js'
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
-import { SSAOPass } from 'three/examples/jsm/postprocessing/SSAOPass.js'
-import { OutlinePass } from 'three/examples/jsm/postprocessing/OutlinePass.js'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { useRitualStore } from '@/stores/ritual'
 
 const store = useRitualStore()
@@ -18,9 +14,6 @@ let renderer: THREE.WebGLRenderer
 let camera: THREE.PerspectiveCamera
 let scene: THREE.Scene
 let controls: OrbitControls
-let composer: EffectComposer
-let ssaoPass: InstanceType<typeof SSAOPass>
-let outlinePass: InstanceType<typeof OutlinePass>
 let raycaster: THREE.Raycaster
 let mouse: THREE.Vector2
 let animationId: number
@@ -55,92 +48,74 @@ function initScene() {
   renderer = new THREE.WebGLRenderer({ antialias: true })
   renderer.setSize(w, h)
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-  renderer.setClearColor(0x050505)
+  renderer.setClearColor(0x1a1d23)
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.3
+  renderer.toneMappingExposure = 1.0
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
   container.appendChild(renderer.domElement)
 
   // Scene
   scene = new THREE.Scene()
-  scene.fog = new THREE.FogExp2(0x050505, 0.015)
+  scene.background = new THREE.Color(0x1a1d23)
   scene.add(markerGroup)
 
-  // Camera
-  camera = new THREE.PerspectiveCamera(60, w / h, 0.1, 1000)
-  camera.position.set(5, 4, 5)
+  // Environment map — adds subtle studio reflections to metallic PBR.
+  // Guarded so a failure here can never break scene init.
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer)
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+  } catch (err) {
+    console.warn('Environment map generation failed; continuing without IBL', err)
+  }
 
-  // Controls
+  // Camera — Z-up world (3D-printing convention: build platform on XY plane)
+  camera = new THREE.PerspectiveCamera(50, w / h, 0.1, 1000)
+  camera.up.set(0, 0, 1)
+  camera.position.set(6, -7, 5)
+
+  // Controls (camera.up must be set before constructing for Z-up orbiting)
   controls = new OrbitControls(camera, renderer.domElement)
   controls.enableDamping = true
   controls.dampingFactor = 0.08
   controls.target.set(0, 0, 0)
 
-  // Lighting — deep cavern with dramatic contrast
-  const ambient = new THREE.AmbientLight(0x1a1e20, 0.5)
-  scene.add(ambient)
+  // Lighting — clean neutral studio setup
+  // Soft sky/ground ambient for even base illumination
+  const hemi = new THREE.HemisphereLight(0xdfe6f0, 0x2a2e36, 0.9)
+  scene.add(hemi)
 
-  // Key spotlight from above — sharp shadows, dramatic contrast
-  const spotLight = new THREE.SpotLight(0xd4cfc0, 3.0, 50, Math.PI / 5, 0.5, 1)
-  spotLight.position.set(2, 12, 3)
-  spotLight.castShadow = true
-  spotLight.shadow.mapSize.width = 1024
-  spotLight.shadow.mapSize.height = 1024
-  spotLight.shadow.camera.near = 0.5
-  spotLight.shadow.camera.far = 50
-  spotLight.shadow.bias = -0.001
-  spotLight.target.position.set(0, 1, 0)
-  scene.add(spotLight)
-  scene.add(spotLight.target)
+  // Key light — main directional from above the platform (+Z), soft shadows
+  const keyLight = new THREE.DirectionalLight(0xffffff, 2.0)
+  keyLight.position.set(6, -6, 12)
+  keyLight.castShadow = true
+  keyLight.shadow.mapSize.width = 2048
+  keyLight.shadow.mapSize.height = 2048
+  keyLight.shadow.camera.near = 0.5
+  keyLight.shadow.camera.far = 50
+  keyLight.shadow.camera.left = -8
+  keyLight.shadow.camera.right = 8
+  keyLight.shadow.camera.top = 8
+  keyLight.shadow.camera.bottom = -8
+  keyLight.shadow.bias = -0.0004
+  scene.add(keyLight)
 
-  // Cyan rim light from behind — silhouette outline (critical for depth)
-  const cyanRimLight = new THREE.DirectionalLight(0x00ddaa, 0.8)
-  cyanRimLight.position.set(-3, 2, -6)
-  scene.add(cyanRimLight)
+  // Fill light — softens shadow side
+  const fillLight = new THREE.DirectionalLight(0xffffff, 0.6)
+  fillLight.position.set(-6, 3, 4)
+  scene.add(fillLight)
 
-  // Purple accent from gizmo tentacle side
-  const purpleAccent = new THREE.PointLight(0x9944ff, 0.5, 30)
-  purpleAccent.position.set(4, 5, 4)
-  scene.add(purpleAccent)
+  // Subtle blue rim for edge separation
+  const rimLight = new THREE.DirectionalLight(0x3b82f6, 0.5)
+  rimLight.position.set(-2, 6, 5)
+  scene.add(rimLight)
 
-  // Faint bio-luminescent green fill
-  const fillGreen = new THREE.DirectionalLight(0x556b5a, 0.35)
-  fillGreen.position.set(3, 1, -4)
-  scene.add(fillGreen)
-
-  // Grid (default off)
-  gridHelper = new THREE.GridHelper(20, 40, 0x0a3a1a, 0x061a0e)
-  gridHelper.position.y = -0.01
+  // Build platform grid (default off) — lies on the XY plane (Z-up)
+  gridHelper = new THREE.GridHelper(20, 40, 0x3b82f6, 0x32363f)
+  gridHelper.rotation.x = Math.PI / 2
+  gridHelper.position.z = -0.01
   gridHelper.visible = false
   scene.add(gridHelper)
-
-  // Post-processing: RenderPass -> SSAOPass -> UnrealBloomPass
-  composer = new EffectComposer(renderer)
-  composer.addPass(new RenderPass(scene, camera))
-
-  ssaoPass = new SSAOPass(scene, camera, w, h)
-  ssaoPass.kernelRadius = 8
-  ssaoPass.minDistance = 0.005
-  ssaoPass.maxDistance = 0.1
-  composer.addPass(ssaoPass)
-
-  outlinePass = new OutlinePass(new THREE.Vector2(w, h), scene, camera)
-  outlinePass.edgeStrength = 3.0
-  outlinePass.edgeGlow = 1.2
-  outlinePass.edgeThickness = 2.5
-  outlinePass.visibleEdgeColor.set(0x5a1a8a)
-  outlinePass.hiddenEdgeColor.set(0x2a0845)
-  outlinePass.pulsePeriod = 3
-  composer.addPass(outlinePass)
-
-  const bloom = new UnrealBloomPass(
-    new THREE.Vector2(w, h),
-    0.35,  // strength — visible glow on emissive + rim
-    0.5,   // radius
-    0.55   // threshold — low enough for tentacles + rim to bloom
-  )
-  composer.addPass(bloom)
 
   // Raycaster
   raycaster = new THREE.Raycaster()
@@ -154,7 +129,7 @@ function initScene() {
   initGizmo()
 }
 
-function makeGizmoFaceTexture(label: string, color: string, bgColor: string): THREE.CanvasTexture {
+function makeGizmoFaceTexture(label: string): THREE.CanvasTexture {
   const size = 256
   const cx = size / 2, cy = size / 2
   const canvas = document.createElement('canvas')
@@ -162,113 +137,24 @@ function makeGizmoFaceTexture(label: string, color: string, bgColor: string): TH
   canvas.height = size
   const ctx = canvas.getContext('2d')!
 
-  // Dark void background
-  ctx.fillStyle = bgColor
+  // Flat face fill
+  ctx.fillStyle = '#2c313a'
   ctx.fillRect(0, 0, size, size)
 
-  // Eldritch veins radiating outward from center
-  ctx.save()
-  ctx.globalAlpha = 0.1
-  for (let i = 0; i < 10; i++) {
-    const angle = (i / 10) * Math.PI * 2 + 0.2
-    ctx.beginPath()
-    ctx.moveTo(cx, cy)
-    const w1 = Math.sin(i * 2.7) * 18
-    const w2 = Math.cos(i * 1.9) * 14
-    ctx.bezierCurveTo(
-      cx + Math.cos(angle) * 35 + w1, cy + Math.sin(angle) * 35 + w2,
-      cx + Math.cos(angle) * 80 - w2, cy + Math.sin(angle) * 80 + w1,
-      cx + Math.cos(angle) * 130, cy + Math.sin(angle) * 130
-    )
-    ctx.strokeStyle = color
-    ctx.lineWidth = 1.2
-    ctx.stroke()
-  }
-  ctx.restore()
+  // Inset border
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)'
+  ctx.lineWidth = 4
+  ctx.strokeRect(8, 8, size - 16, size - 16)
 
-  // Inner glow — radial gradient halo behind the letter (the "eye glow")
-  ctx.save()
-  const glowGrad = ctx.createRadialGradient(cx, cy, 0, cx, cy, 90)
-  glowGrad.addColorStop(0, color)
-  glowGrad.addColorStop(0.3, color)
-  glowGrad.addColorStop(1, 'transparent')
-  ctx.globalAlpha = 0.2
-  ctx.fillStyle = glowGrad
-  ctx.beginPath()
-  ctx.arc(cx, cy, 90, 0, Math.PI * 2)
-  ctx.fill()
-  ctx.restore()
-
-  // Outer almond eye-shape outline — the letter sits inside this "eye"
-  ctx.save()
-  ctx.beginPath()
-  ctx.moveTo(cx - 85, cy)
-  ctx.bezierCurveTo(cx - 48, cy - 55, cx + 48, cy - 55, cx + 85, cy)
-  ctx.bezierCurveTo(cx + 48, cy + 55, cx - 48, cy + 55, cx - 85, cy)
-  ctx.closePath()
-  ctx.strokeStyle = color
-  ctx.lineWidth = 2.2
-  ctx.globalAlpha = 0.35
-  ctx.shadowColor = color
-  ctx.shadowBlur = 10
-  ctx.stroke()
-  ctx.restore()
-
-  // The letter IS the pupil — large, glowing, central
-  // Layer 1: broad glow
-  ctx.save()
-  ctx.font = '600 100px Cormorant Garamond, Georgia, serif'
+  // Clean label
+  ctx.font = '600 56px Inter, system-ui, sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillStyle = color
-  ctx.shadowColor = color
-  ctx.shadowBlur = 36
-  ctx.globalAlpha = 0.4
-  ctx.fillText(label, cx, cy + 4)
-  ctx.restore()
-
-  // Layer 2: medium glow
-  ctx.save()
-  ctx.font = '600 100px Cormorant Garamond, Georgia, serif'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillStyle = color
-  ctx.shadowColor = color
-  ctx.shadowBlur = 18
-  ctx.globalAlpha = 0.6
-  ctx.fillText(label, cx, cy + 4)
-  ctx.restore()
-
-  // Layer 3: crisp letter on top
-  ctx.save()
-  ctx.font = '600 100px Cormorant Garamond, Georgia, serif'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.fillStyle = '#f0ecf8'
-  ctx.shadowColor = color
-  ctx.shadowBlur = 12
-  ctx.fillText(label, cx, cy + 4)
-  ctx.restore()
-
-  // Corner tentacle curls
-  ctx.save()
-  ctx.globalAlpha = 0.18
-  ctx.strokeStyle = color
-  ctx.lineWidth = 1.5
-  const corners = [[12, 12, 0], [size - 12, 12, 1], [size - 12, size - 12, 2], [12, size - 12, 3]]
-  for (const [x, y, idx] of corners) {
-    const a = (idx as number) * Math.PI * 0.5 + Math.PI * 0.25
-    ctx.beginPath()
-    ctx.moveTo(x as number, y as number)
-    ctx.quadraticCurveTo(
-      (x as number) + Math.cos(a) * 25, (y as number) + Math.sin(a) * 25,
-      (x as number) + Math.cos(a + 1.2) * 18, (y as number) + Math.sin(a + 1.2) * 18
-    )
-    ctx.stroke()
-  }
-  ctx.restore()
+  ctx.fillStyle = '#cfd4dc'
+  ctx.fillText(label, cx, cy + 2)
 
   const tex = new THREE.CanvasTexture(canvas)
+  tex.anisotropy = 4
   tex.needsUpdate = true
   return tex
 }
@@ -285,32 +171,25 @@ function initGizmo() {
 
   gizmoScene = new THREE.Scene()
   gizmoCamera = new THREE.OrthographicCamera(-2.2, 2.2, 2.2, -2.2, 0.1, 100)
-  gizmoCamera.position.set(3, 3, 3)
+  gizmoCamera.up.set(0, 0, 1)
+  gizmoCamera.position.set(3, -3, 3)
   gizmoCamera.lookAt(0, 0, 0)
 
-  // Cthulhu eye faces
-  const faces = [
-    { label: 'R', color: '#ff4466', bg: '#1a0610' },   // +X
-    { label: 'L', color: '#ff4466', bg: '#1a0610' },   // -X
-    { label: 'T', color: '#00e0c4', bg: '#061a16' },   // +Y
-    { label: 'B', color: '#00e0c4', bg: '#061a16' },   // -Y
-    { label: 'F', color: '#a855f7', bg: '#0e0620' },   // +Z
-    { label: 'K', color: '#a855f7', bg: '#0e0620' },   // -Z
-  ]
-  const materials = faces.map(f =>
-    new THREE.MeshBasicMaterial({ map: makeGizmoFaceTexture(f.label, f.color, f.bg) })
+  // View-cube face labels for a Z-up world (BoxGeometry order: +X, -X, +Y, -Y, +Z, -Z)
+  const faces = ['RIGHT', 'LEFT', 'BACK', 'FRONT', 'TOP', 'BOT']
+  const materials = faces.map(label =>
+    new THREE.MeshBasicMaterial({ map: makeGizmoFaceTexture(label) })
   )
 
   gizmoCube = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, 1.6), materials)
   gizmoScene.add(gizmoCube)
 
-  // Purple edge glow outline
+  // Subtle neutral edge outline for definition
   const edgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.62, 1.62, 1.62))
   const edgeMat = new THREE.LineBasicMaterial({
-    color: 0xb266ff,
+    color: 0x3b82f6,
     transparent: true,
-    opacity: 0.9,
-    linewidth: 1,
+    opacity: 0.5,
   })
   gizmoEdgeGlow = new THREE.LineSegments(edgesGeo, edgeMat)
   gizmoScene.add(gizmoEdgeGlow)
@@ -374,14 +253,14 @@ function onGizmoClick(event: MouseEvent) {
   const dist = camera.position.distanceTo(controls.target)
   const target = controls.target.clone()
 
-  // Snap camera to face direction
+  // Snap camera to face direction (Z-up labels)
   const dirs: THREE.Vector3[] = [
-    new THREE.Vector3(1, 0, 0),   // 0: +X (R)
-    new THREE.Vector3(-1, 0, 0),  // 1: -X (L)
-    new THREE.Vector3(0, 1, 0),   // 2: +Y (T)
-    new THREE.Vector3(0, -1, 0),  // 3: -Y (B)
-    new THREE.Vector3(0, 0, 1),   // 4: +Z (F)
-    new THREE.Vector3(0, 0, -1),  // 5: -Z (K)
+    new THREE.Vector3(1, 0, 0),   // 0: +X (RIGHT)
+    new THREE.Vector3(-1, 0, 0),  // 1: -X (LEFT)
+    new THREE.Vector3(0, 1, 0),   // 2: +Y (BACK)
+    new THREE.Vector3(0, -1, 0),  // 3: -Y (FRONT)
+    new THREE.Vector3(0, 0, 1),   // 4: +Z (TOP)
+    new THREE.Vector3(0, 0, -1),  // 5: -Z (BOT)
   ]
   const dir = dirs[faceIndex]
   const newPos = target.clone().addScaledVector(dir, dist)
@@ -410,7 +289,6 @@ function onResize() {
   camera.aspect = w / h
   camera.updateProjectionMatrix()
   renderer.setSize(w, h)
-  composer.setSize(w, h)
 }
 
 function onClick(event: MouseEvent) {
@@ -453,141 +331,83 @@ function onClick(event: MouseEvent) {
   normal.transformDirection(loadedMesh.matrixWorld)
 
   if (store.mode === 'fixed') {
-    spawnTentacle(position, normal)
+    spawnSupport(position, normal)
   } else {
-    spawnVoidEye(position, normal)
+    spawnLoad(position, normal)
   }
 }
 
-function spawnTentacle(position: THREE.Vector3, normal: THREE.Vector3) {
+function spawnSupport(position: THREE.Vector3, normal: THREE.Vector3) {
   const id = store.addFixedSupport(position, normal)
 
-  // Create tentacle: a tapered curved cylinder using CatmullRomCurve3
-  const tentacleGroup = new THREE.Group()
-  tentacleGroup.userData.markerId = id
+  // Fixed support glyph: a cone (apex on the surface) over a small base disc — emerald
+  const group = new THREE.Group()
+  group.userData.markerId = id
 
-  const length = 0.6
-  const segments = 12
+  const axis = normal.clone().normalize()
+  const coneHeight = 0.22
+  const coneRadius = 0.1
+  const orient = new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0),
+    axis.clone().negate(), // local +Y (apex) points toward the surface
+  )
 
-  // Create a slightly curved path along the normal
-  const tangent = new THREE.Vector3().crossVectors(normal, new THREE.Vector3(0, 1, 0))
-  if (tangent.length() < 0.01) tangent.crossVectors(normal, new THREE.Vector3(1, 0, 0))
-  tangent.normalize()
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x10b981,
+    metalness: 0.25,
+    roughness: 0.45,
+  })
 
-  const points: THREE.Vector3[] = []
-  for (let i = 0; i <= segments; i++) {
-    const t = i / segments
-    const offset = new THREE.Vector3()
-    // Add slight sinusoidal sway
-    offset.copy(tangent).multiplyScalar(Math.sin(t * Math.PI * 1.5) * 0.04)
-    const p = position.clone().addScaledVector(normal, t * length).add(offset)
-    points.push(p)
-  }
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(coneRadius, coneHeight, 24), mat)
+  cone.quaternion.copy(orient)
+  cone.position.copy(position).addScaledVector(axis, coneHeight / 2)
+  cone.castShadow = true
+  group.add(cone)
 
-  const curve = new THREE.CatmullRomCurve3(points)
-  const geometry = new THREE.TubeGeometry(curve, segments, 0.03, 8, false)
+  // Footing disc at the outer end of the cone
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(coneRadius * 1.5, coneRadius * 1.5, 0.025, 24), mat)
+  disc.quaternion.copy(orient)
+  disc.position.copy(position).addScaledVector(axis, coneHeight)
+  disc.castShadow = true
+  group.add(disc)
 
-  // Taper the tube by scaling radii — modify position attribute
-  const posAttr = geometry.attributes.position
-  const tempVec = new THREE.Vector3()
-  for (let i = 0; i < posAttr.count; i++) {
-    tempVec.fromBufferAttribute(posAttr, i)
-    // Find closest point on curve to determine t
-    // Approximate by segment index: each ring has 9 vertices (8 radial + 1 duplicate)
-    const ringVerts = 9
-    const ringIndex = Math.floor(i / ringVerts)
-    const t = ringIndex / segments
-    const taper = 1.0 - t * 0.7 // taper from full to 30% at tip
+  markerGroup.add(group)
+  markerObjects.set(id, group)
+}
 
-    // Scale relative to curve center at this t
-    const center = curve.getPoint(Math.min(t, 1.0))
-    tempVec.sub(center).multiplyScalar(taper).add(center)
-    posAttr.setXYZ(i, tempVec.x, tempVec.y, tempVec.z)
-  }
-  posAttr.needsUpdate = true
-  geometry.computeVertexNormals()
+function spawnLoad(position: THREE.Vector3, normal: THREE.Vector3) {
+  const id = store.addLoadVector(position, normal)
 
-  const material = new THREE.MeshStandardMaterial({
-    color: 0x7a00ff,
-    emissive: 0x7a00ff,
-    emissiveIntensity: 0.8,
-    metalness: 0.4,
+  // Load glyph: a clean arrow along the surface normal + base node — amber
+  const group = new THREE.Group()
+  group.userData.markerId = id
+
+  const dir = normal.clone().normalize()
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    metalness: 0.25,
     roughness: 0.5,
   })
 
-  const mesh = new THREE.Mesh(geometry, material)
-  tentacleGroup.add(mesh)
+  // Base node at the contact point
+  const node = new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 16), mat)
+  node.position.copy(position)
+  node.castShadow = true
+  group.add(node)
 
-  // Small sphere at base
-  const baseSphere = new THREE.Mesh(
-    new THREE.SphereGeometry(0.04, 8, 8),
-    material.clone()
-  )
-  baseSphere.position.copy(position)
-  tentacleGroup.add(baseSphere)
-
-  // Store original curve points for animation
-  tentacleGroup.userData.curvePoints = points.map(p => p.clone())
-  tentacleGroup.userData.tangent = tangent.clone()
-  tentacleGroup.userData.normal = normal.clone()
-  tentacleGroup.userData.tubeGeometry = geometry
-  tentacleGroup.userData.curve = curve
-
-  markerGroup.add(tentacleGroup)
-  markerObjects.set(id, tentacleGroup)
-}
-
-function spawnVoidEye(position: THREE.Vector3, normal: THREE.Vector3) {
-  const id = store.addLoadVector(position, normal)
-
-  const eyeGroup = new THREE.Group()
-  eyeGroup.userData.markerId = id
-
-  // Outer sphere (the eye)
-  const eyeMat = new THREE.MeshStandardMaterial({
-    color: 0xff0044,
-    emissive: 0xff0044,
-    emissiveIntensity: 1.0,
-    metalness: 0.3,
-    roughness: 0.4,
-  })
-  const eyeSphere = new THREE.Mesh(new THREE.SphereGeometry(0.06, 16, 16), eyeMat)
-  eyeSphere.position.copy(position).addScaledVector(normal, 0.08)
-  eyeGroup.add(eyeSphere)
-
-  // Inner pupil (dark slit)
-  const pupilMat = new THREE.MeshStandardMaterial({
-    color: 0x050505,
-    emissive: 0x000000,
-    metalness: 0.9,
-    roughness: 0.1,
-  })
-  const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 8), pupilMat)
-  pupil.position.copy(eyeSphere.position).addScaledVector(normal, 0.04)
-  pupil.scale.set(0.3, 1.0, 1.0)
-  // Orient pupil slit perpendicular to normal
-  pupil.lookAt(pupil.position.clone().add(normal))
-  eyeGroup.add(pupil)
-
-  // Arrow showing load direction
-  const arrowOrigin = position.clone().addScaledVector(normal, 0.08)
+  // Arrow showing force direction
   const arrow = new THREE.ArrowHelper(
-    normal,
-    arrowOrigin,
-    0.5,     // length
-    0xff0044,
-    0.1,     // head length
-    0.05     // head width
+    dir,
+    position.clone(),
+    0.55,    // length
+    0xf59e0b,
+    0.14,    // head length
+    0.08,    // head width
   )
-  eyeGroup.add(arrow)
+  group.add(arrow)
 
-  // Store for animation
-  eyeGroup.userData.eyeMesh = eyeSphere
-  eyeGroup.userData.pupilMesh = pupil
-  eyeGroup.userData.normal = normal.clone()
-
-  markerGroup.add(eyeGroup)
-  markerObjects.set(id, eyeGroup)
+  markerGroup.add(group)
+  markerObjects.set(id, group)
 }
 
 function disposeObject(obj: THREE.Object3D) {
@@ -605,303 +425,30 @@ function disposeObject(obj: THREE.Object3D) {
 
 function animate() {
   animationId = requestAnimationFrame(animate)
-  const time = performance.now() * 0.001
 
   controls.update()
 
-  // Update stone idol material time uniforms
-  if (loadedMesh) {
-    const mat = loadedMesh.material as THREE.MeshStandardMaterial
-    if (mat.userData.timeUniform) mat.userData.timeUniform.value = time
-  }
-  if (resultMesh) {
-    const mat = resultMesh.material as THREE.MeshStandardMaterial
-    if (mat.userData.timeUniform) mat.userData.timeUniform.value = time
-  }
+  renderer.render(scene, camera)
 
-  // Animate markers
-  markerGroup.children.forEach((obj) => {
-    const id = obj.userData.markerId as string
-    if (!id) return
-
-    // Tentacle sway
-    if (obj.userData.curvePoints) {
-      const curvePoints = obj.userData.curvePoints as THREE.Vector3[]
-      const tangent = obj.userData.tangent as THREE.Vector3
-      const segments = curvePoints.length - 1
-      const tubeGeo = obj.userData.tubeGeometry as THREE.TubeGeometry
-
-      const swayPoints: THREE.Vector3[] = []
-      for (let i = 0; i <= segments; i++) {
-        const t = i / segments
-        const sway = Math.sin(time * 2.0 + t * Math.PI * 2) * 0.015 * t
-        const p = curvePoints[i].clone().addScaledVector(tangent, sway)
-        swayPoints.push(p)
-      }
-
-      const newCurve = new THREE.CatmullRomCurve3(swayPoints)
-      const newGeo = new THREE.TubeGeometry(newCurve, segments, 0.03, 8, false)
-
-      // Apply same taper
-      const posAttr = newGeo.attributes.position
-      const tempVec = new THREE.Vector3()
-      for (let i = 0; i < posAttr.count; i++) {
-        const ringVerts = 9
-        const ringIndex = Math.floor(i / ringVerts)
-        const rt = ringIndex / segments
-        const taper = 1.0 - rt * 0.7
-
-        const center = newCurve.getPoint(Math.min(rt, 1.0))
-        tempVec.fromBufferAttribute(posAttr, i)
-        tempVec.sub(center).multiplyScalar(taper).add(center)
-        posAttr.setXYZ(i, tempVec.x, tempVec.y, tempVec.z)
-      }
-      posAttr.needsUpdate = true
-      newGeo.computeVertexNormals()
-
-      // Update the mesh geometry
-      const tentacleMesh = obj.children[0] as THREE.Mesh
-      if (tentacleMesh) {
-        tentacleMesh.geometry.dispose()
-        tentacleMesh.geometry = newGeo
-      }
-
-      // Pulse emissive
-      const mat = tentacleMesh?.material as THREE.MeshStandardMaterial
-      if (mat) {
-        mat.emissiveIntensity = 0.6 + Math.sin(time * 3.0) * 0.3
-      }
-    }
-
-    // Void eye rotation
-    if (obj.userData.eyeMesh) {
-      const eyeMesh = obj.userData.eyeMesh as THREE.Mesh
-      const pupilMesh = obj.userData.pupilMesh as THREE.Mesh
-      const normal = obj.userData.normal as THREE.Vector3
-
-      // Slow rotation around the normal axis
-      const axis = normal.clone().normalize()
-      const rotQ = new THREE.Quaternion().setFromAxisAngle(axis, time * 0.5)
-      pupilMesh.quaternion.copy(rotQ)
-
-      // Pulse
-      const mat = eyeMesh.material as THREE.MeshStandardMaterial
-      mat.emissiveIntensity = 0.7 + Math.sin(time * 2.5) * 0.4
-    }
-  })
-
-  composer.render()
-
-  // Animate gizmo cube + edge glow
+  // Sync gizmo cube orientation with the camera
   if (gizmoCube && gizmoCamera) {
     gizmoCube.quaternion.copy(camera.quaternion).invert()
     gizmoEdgeGlow.quaternion.copy(gizmoCube.quaternion)
-
-    // Pulse edge glow opacity
-    const edgeMat = gizmoEdgeGlow.material as THREE.LineBasicMaterial
-    edgeMat.opacity = 0.5 + 0.4 * Math.sin(time * 2.0)
-
     gizmoRenderer.render(gizmoScene, gizmoCamera)
   }
 }
 
-function createStoneIdolMaterial(variant: 'primary' | 'result'): THREE.MeshStandardMaterial {
+function createModelMaterial(variant: 'primary' | 'result'): THREE.MeshStandardMaterial {
   const isPrimary = variant === 'primary'
-  const material = new THREE.MeshStandardMaterial({
-    color: isPrimary ? 0x3D4D3D : 0x354535,
-    emissive: isPrimary ? 0x1a2e1a : 0x0f1f0f,
-    emissiveIntensity: isPrimary ? 0.12 : 0.08,
-    roughness: isPrimary ? 0.9 : 0.85,
-    metalness: 0.2,
+  // Clean neutral engineering material: satin light alloy (primary),
+  // blue-tinted alloy for the optimized result. Low metalness so the model
+  // is clearly lit by direct lights even without an environment map.
+  return new THREE.MeshStandardMaterial({
+    color: isPrimary ? 0x9aa3ad : 0x6fa0e0,
+    metalness: 0.15,
+    roughness: 0.6,
     flatShading: false,
   })
-
-  const timeUniform = { value: 0.0 }
-  material.userData.timeUniform = timeUniform
-
-  material.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = timeUniform
-
-    // --- Vertex shader: pass world position + world normal ---
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <common>',
-      `#include <common>
-varying vec3 vWorldPos;
-varying vec3 vWorldNormal;`
-    )
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <fog_vertex>',
-      `#include <fog_vertex>
-vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
-vWorldNormal = normalize(mat3(modelMatrix) * normal);`
-    )
-
-    // --- Fragment preamble: time uniform + simplex noise ---
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <common>',
-      `#include <common>
-uniform float uTime;
-varying vec3 vWorldPos;
-varying vec3 vWorldNormal;
-
-// Ashima Arts simplex 3D noise
-vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
-vec4 mod289(vec4 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
-vec4 permute(vec4 x) { return mod289(((x*34.0)+1.0)*x); }
-vec4 taylorInvSqrt(vec4 r) { return 1.79284291400159 - 0.85373472095314 * r; }
-
-float snoise(vec3 v) {
-  const vec2 C = vec2(1.0/6.0, 1.0/3.0);
-  const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
-  vec3 i  = floor(v + dot(v, C.yyy));
-  vec3 x0 = v - i + dot(i, C.xxx);
-  vec3 g = step(x0.yzx, x0.xyz);
-  vec3 l = 1.0 - g;
-  vec3 i1 = min(g.xyz, l.zxy);
-  vec3 i2 = max(g.xyz, l.zxy);
-  vec3 x1 = x0 - i1 + C.xxx;
-  vec3 x2 = x0 - i2 + C.yyy;
-  vec3 x3 = x0 - D.yyy;
-  i = mod289(i);
-  vec4 p = permute(permute(permute(
-    i.z + vec4(0.0, i1.z, i2.z, 1.0))
-  + i.y + vec4(0.0, i1.y, i2.y, 1.0))
-  + i.x + vec4(0.0, i1.x, i2.x, 1.0));
-  float n_ = 0.142857142857;
-  vec3 ns = n_ * D.wyz - D.xzx;
-  vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
-  vec4 x_ = floor(j * ns.z);
-  vec4 y_ = floor(j - 7.0 * x_);
-  vec4 x = x_ * ns.x + ns.yyyy;
-  vec4 y = y_ * ns.x + ns.yyyy;
-  vec4 h = 1.0 - abs(x) - abs(y);
-  vec4 b0 = vec4(x.xy, y.xy);
-  vec4 b1 = vec4(x.zw, y.zw);
-  vec4 s0 = floor(b0)*2.0 + 1.0;
-  vec4 s1 = floor(b1)*2.0 + 1.0;
-  vec4 sh = -step(h, vec4(0.0));
-  vec4 a0 = b0.xzyw + s0.xzyw*sh.xxyy;
-  vec4 a1 = b1.xzyw + s1.xzyw*sh.zzww;
-  vec3 p0 = vec3(a0.xy,h.x);
-  vec3 p1 = vec3(a0.zw,h.y);
-  vec3 p2 = vec3(a1.xy,h.z);
-  vec3 p3 = vec3(a1.zw,h.w);
-  vec4 norm = taylorInvSqrt(vec4(dot(p0,p0), dot(p1,p1), dot(p2,p2), dot(p3,p3)));
-  p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
-  vec4 m = max(0.6 - vec4(dot(x0,x0), dot(x1,x1), dot(x2,x2), dot(x3,x3)), 0.0);
-  m = m * m;
-  return 42.0 * dot(m*m, vec4(dot(p0,x0), dot(p1,x1), dot(p2,x2), dot(p3,x3)));
-}`
-    )
-
-    // --- Color modulation: stone layers + animated slime + cheap AO + purple reflection ---
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <color_fragment>',
-      `#include <color_fragment>
-{
-  vec3 wp = vWorldPos;
-
-  // Layer 1: Large-scale stone color variation (warm <-> cool grey)
-  float n1 = snoise(wp * 0.7);
-  diffuseColor.rgb = mix(
-    diffuseColor.rgb * vec3(1.08, 1.0, 0.92),
-    diffuseColor.rgb * vec3(0.88, 0.93, 1.08),
-    n1 * 0.5 + 0.5
-  );
-
-  // Layer 2: Moss patches — dark green overlay, 50% max
-  float n2 = snoise(wp * 2.5);
-  float mossMask = smoothstep(0.05, 0.55, n2);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10, 0.16, 0.06), mossMask * 0.5);
-
-  // Layer 3: Fine stone grain — brightness variation
-  float n3 = snoise(wp * 8.0);
-  diffuseColor.rgb += n3 * 0.04;
-
-  // Layer 4: Verdigris spots — teal patina
-  float n4 = snoise(wp * 4.0);
-  float verdigrisMask = smoothstep(0.5, 0.7, n4);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.25, 0.50, 0.42), verdigrisMask);
-
-  // Layer 5: Animated slime/seaweed — slow organic shifting
-  float slimeNoise = snoise(wp * 3.0 + vec3(uTime * 0.04, uTime * 0.02, uTime * 0.03));
-  float slimeMask = smoothstep(0.2, 0.7, slimeNoise);
-  vec3 slimeColor = mix(vec3(0.08, 0.14, 0.05), vec3(0.15, 0.10, 0.04), slimeNoise * 0.5 + 0.5);
-  diffuseColor.rgb = mix(diffuseColor.rgb, slimeColor, slimeMask * 0.25);
-
-  // Layer 6: Cheap AO — multi-octave noise crevice darkening
-  float crevice = snoise(wp * 5.0) * 0.5 + snoise(wp * 10.0) * 0.3 + snoise(wp * 20.0) * 0.2;
-  float aoFactor = smoothstep(-0.4, 0.3, crevice);
-  diffuseColor.rgb *= mix(0.50, 1.0, aoFactor);
-
-  // Layer 7: Subtle purple emissive reflection from tentacles
-  float purpleNoise = snoise(wp * 1.5 + vec3(0.0, uTime * 0.06, 0.0));
-  float purpleMask = smoothstep(0.6, 0.9, purpleNoise);
-  diffuseColor.rgb += vec3(0.06, 0.0, 0.10) * purpleMask;
-}`
-    )
-
-    // --- Normal perturbation: scaly / rough stone grain ---
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <normal_fragment_maps>',
-      `#include <normal_fragment_maps>
-{
-  vec3 wp = vWorldPos;
-  float nA = snoise(wp * 15.0);
-  float nB = snoise(wp * 15.0 + vec3(17.3, 0.0, 0.0));
-  float nC = snoise(wp * 15.0 + vec3(0.0, 0.0, 31.7));
-  normal = normalize(normal + vec3(nA, nB, nC) * 0.12);
-}`
-    )
-
-    // --- Roughness modulation: verdigris smooth + wet slime patches ---
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <roughnessmap_fragment>',
-      `#include <roughnessmap_fragment>
-{
-  vec3 wp = vWorldPos;
-  float n4 = snoise(wp * 4.0);
-  float verdigrisMask = smoothstep(0.5, 0.7, n4);
-  roughnessFactor = mix(0.98, 0.82, verdigrisMask);
-
-  // Wet slime patches — glistening low-roughness spots
-  float slimeWet = snoise(wp * 3.0 + vec3(uTime * 0.04, uTime * 0.02, uTime * 0.03));
-  float wetMask = smoothstep(0.6, 0.85, slimeWet);
-  roughnessFactor = mix(roughnessFactor, 0.08, wetMask * 0.5);
-}`
-    )
-
-    // --- Enhanced dual rim lighting: cyan + purple ---
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <opaque_fragment>',
-      `// Enhanced dual rim lighting
-vec3 viewDir = normalize(cameraPosition - vWorldPos);
-float rim = 1.0 - max(dot(viewDir, vWorldNormal), 0.0);
-float rimPow = pow(rim, 2.5);
-
-// Cyan rim — primary silhouette glow (#00FFBB)
-float cyanPulse = 0.85 + 0.15 * sin(uTime * 1.5);
-vec3 cyanRim = vec3(0.0, 0.9, 0.6) * rimPow * 0.45 * cyanPulse;
-
-// Purple rim — secondary eldritch glow
-float purplePulse = 0.8 + 0.2 * sin(uTime * 2.0 + 1.5);
-vec3 purpleRim = vec3(0.4, 0.0, 0.7) * rimPow * 0.2 * purplePulse;
-
-outgoingLight += cyanRim + purpleRim;
-
-// Reproduce opaque_fragment
-#ifdef OPAQUE
-diffuseColor.a = 1.0;
-#endif
-#ifdef USE_TRANSMISSION
-diffuseColor.a *= material.transmissionAlpha;
-#endif
-gl_FragColor = vec4(outgoingLight, diffuseColor.a);`
-    )
-  }
-
-  material.customProgramCacheKey = () => variant
-  return material
 }
 
 function loadSTL(file: File) {
@@ -933,26 +480,25 @@ function loadSTL(file: File) {
     const scale = 3.0 / maxDim
     geometry.scale(scale, scale, scale)
 
-    // Re-center vertically so it sits on the grid
+    // Re-center so the model sits on the build platform (Z-up: rest on z = 0)
     geometry.computeBoundingBox()
     const newBox = geometry.boundingBox!
-    geometry.translate(0, -newBox.min.y, 0)
+    geometry.translate(0, 0, -newBox.min.z)
 
-    const material = createStoneIdolMaterial('primary')
+    const material = createModelMaterial('primary')
 
     geometry.computeVertexNormals()
     loadedMesh = new THREE.Mesh(geometry, material)
     loadedMesh.castShadow = true
     loadedMesh.receiveShadow = true
     scene.add(loadedMesh)
-    outlinePass.selectedObjects = [loadedMesh]
     store.stlMesh = loadedMesh
 
     // Clear existing markers when loading a new mesh
     clearMarkers()
 
-    // Adjust camera to look at the model
-    controls.target.set(0, (newBox.max.y - newBox.min.y) * 0.5 * scale, 0)
+    // Look at the model's vertical (Z) centre — newBox is already scaled
+    controls.target.set(0, 0, (newBox.max.z - newBox.min.z) * 0.5)
     controls.update()
   }
   reader.readAsArrayBuffer(file)
@@ -975,21 +521,18 @@ function displayResult(buffer: ArrayBuffer) {
   const geometry = loader.parse(buffer)
   geometry.computeVertexNormals()
 
-  const material = createStoneIdolMaterial('result')
-  material.transparent = true
-  material.opacity = 0.9
+  const material = createModelMaterial('result')
 
   resultMesh = new THREE.Mesh(geometry, material)
   resultMesh.castShadow = true
   resultMesh.receiveShadow = true
   scene.add(resultMesh)
-  outlinePass.selectedObjects = [resultMesh]
 
-  // Fade original mesh to 15% opacity
+  // Fade original mesh back so the optimized result reads clearly
   if (loadedMesh) {
     const mat = loadedMesh.material as THREE.MeshStandardMaterial
     mat.transparent = true
-    mat.opacity = 0.15
+    mat.opacity = 0.18
     mat.needsUpdate = true
   }
 }
@@ -1000,13 +543,12 @@ function clearResult() {
     disposeObject(resultMesh)
     resultMesh = null
   }
-  // Restore original mesh opacity + outline
+  // Restore original mesh opacity
   if (loadedMesh) {
     const mat = loadedMesh.material as THREE.MeshStandardMaterial
     mat.transparent = false
     mat.opacity = 1.0
     mat.needsUpdate = true
-    outlinePass.selectedObjects = [loadedMesh]
   }
 }
 
@@ -1025,9 +567,16 @@ function toggleGrid(visible: boolean) {
 // Expose for parent
 defineExpose({ loadSTL, clearMarkers, displayResult, clearResult, toggleOriginal, toggleResult, toggleGrid })
 
+const initError = ref<string>('')
+
 onMounted(() => {
-  initScene()
-  animate()
+  try {
+    initScene()
+    animate()
+  } catch (err) {
+    initError.value = err instanceof Error ? `${err.message}\n${err.stack ?? ''}` : String(err)
+    console.error('AbyssCanvas init failed:', err)
+  }
 })
 
 onBeforeUnmount(() => {
@@ -1040,7 +589,6 @@ onBeforeUnmount(() => {
   markerObjects.clear()
   if (loadedMesh) disposeObject(loadedMesh)
   renderer.dispose()
-  composer.dispose()
   gizmoRenderer?.domElement.removeEventListener('click', onGizmoClick)
   gizmoContainer.value?.removeEventListener('mousedown', onGizmoDragStart)
   document.removeEventListener('mousemove', onGizmoDragMove)
@@ -1052,6 +600,7 @@ onBeforeUnmount(() => {
 <template>
   <div ref="canvasContainer" class="abyss-canvas">
     <div ref="gizmoContainer" class="gizmo-wrap"></div>
+    <pre v-if="initError" class="init-error">{{ initError }}</pre>
   </div>
 </template>
 
@@ -1063,6 +612,25 @@ onBeforeUnmount(() => {
 }
 .abyss-canvas canvas {
   display: block;
+}
+.init-error {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 70%;
+  max-height: 70%;
+  overflow: auto;
+  padding: 16px 20px;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  border-radius: 8px;
+  color: #fca5a5;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  z-index: 50;
 }
 .gizmo-wrap {
   position: absolute;

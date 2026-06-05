@@ -172,10 +172,10 @@ async function onDownloadResult() {
       <div v-if="isDragging" class="drop-overlay">
         <div class="drop-ring">
           <svg viewBox="0 0 120 120" class="drop-icon">
-            <circle cx="60" cy="60" r="50" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="6 4" />
-            <path d="M60 35 v30 M45 55 l15 15 l15-15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            <rect x="20" y="20" width="80" height="80" rx="8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="6 5" />
+            <path d="M60 38 v32 M46 56 l14 14 l14-14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
-          <span class="drop-text">Release to summon</span>
+          <span class="drop-text">Drop STL file to import</span>
         </div>
       </div>
     </Transition>
@@ -186,7 +186,6 @@ async function onDownloadResult() {
       <div class="panel-header">
         <div class="brand">
           <h1 class="logo">Abyss</h1>
-          <div class="logo-rule"></div>
           <p class="subtitle">Topology Optimization</p>
         </div>
         <button class="collapse-btn" @click="panelCollapsed = !panelCollapsed" :title="panelCollapsed ? 'Expand' : 'Collapse'">
@@ -207,8 +206,8 @@ async function onDownloadResult() {
             >
               <span class="mode-indicator fixed"></span>
               <span class="mode-text">
-                <span class="mode-name">Anchor</span>
-                <span class="mode-desc">Fixed support</span>
+                <span class="mode-name">Support</span>
+                <span class="mode-desc">Fixed constraint</span>
               </span>
             </button>
             <button
@@ -217,8 +216,8 @@ async function onDownloadResult() {
             >
               <span class="mode-indicator load"></span>
               <span class="mode-text">
-                <span class="mode-name">Force</span>
-                <span class="mode-desc">Load vector</span>
+                <span class="mode-name">Load</span>
+                <span class="mode-desc">Force vector</span>
               </span>
             </button>
           </div>
@@ -252,14 +251,14 @@ async function onDownloadResult() {
               <div class="marker-dot fixed"></div>
               <div class="marker-info">
                 <span class="marker-count">{{ store.fixedSupports.length }}</span>
-                <span class="marker-label">anchors</span>
+                <span class="marker-label">supports</span>
               </div>
             </div>
             <div class="marker-stat">
               <div class="marker-dot load"></div>
               <div class="marker-info">
                 <span class="marker-count">{{ store.loadVectors.length }}</span>
-                <span class="marker-label">forces</span>
+                <span class="marker-label">loads</span>
               </div>
             </div>
           </div>
@@ -366,17 +365,16 @@ async function onDownloadResult() {
 
         <!-- Result controls -->
         <div v-if="store.optimization.isComplete" class="section">
-          <div class="section-label">Gaze</div>
+          <div class="section-label">Visibility</div>
           <div class="eye-toggles">
             <button
               :class="['eye-btn', { shut: !showOriginal }]"
               @click="showOriginal = !showOriginal; canvasRef?.toggleOriginal(showOriginal)"
-              title="Toggle original"
+              title="Toggle original model"
             >
               <svg class="eye-icon" viewBox="0 0 32 32" fill="none">
-                <ellipse cx="16" cy="16" rx="13" ry="9" stroke="currentColor" stroke-width="1.5"/>
-                <circle cx="16" cy="16" r="5" stroke="currentColor" stroke-width="1.5"/>
-                <circle cx="16" cy="16" r="2" fill="currentColor"/>
+                <path d="M16 5 L27 11 V21 L16 27 L5 21 V11 Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                <path d="M5 11 L16 17 L27 11 M16 17 V27" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" opacity="0.5"/>
                 <path v-if="!showOriginal" d="M4 28L28 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
               </svg>
               <span class="eye-label">Original</span>
@@ -384,13 +382,11 @@ async function onDownloadResult() {
             <button
               :class="['eye-btn result-eye', { shut: !showResult }]"
               @click="showResult = !showResult; canvasRef?.toggleResult(showResult)"
-              title="Toggle result"
+              title="Toggle optimized model"
             >
               <svg class="eye-icon" viewBox="0 0 32 32" fill="none">
-                <ellipse cx="16" cy="16" rx="13" ry="9" stroke="currentColor" stroke-width="1.5"/>
-                <circle cx="16" cy="16" r="5" stroke="currentColor" stroke-width="1.5"/>
-                <circle cx="16" cy="16" r="2" fill="currentColor"/>
-                <path class="tendrils" d="M3 16Q1 10 3 7M29 16Q31 10 29 7M3 16Q1 22 3 25M29 16Q31 22 29 25" stroke="currentColor" stroke-width="1" stroke-linecap="round" opacity="0.5"/>
+                <path d="M16 5 L27 11 V21 L16 27 L5 21 V11 Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                <path d="M5 11 L16 17 L27 11 M16 17 V27" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" opacity="0.5"/>
                 <path v-if="!showResult" d="M4 28L28 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
               </svg>
               <span class="eye-label">Optimized</span>
@@ -457,11 +453,8 @@ async function onDownloadResult() {
     <!-- Floating mode badge (bottom center) -->
     <div class="mode-badge">
       <span :class="['badge-dot', store.mode]"></span>
-      {{ store.mode === 'fixed' ? 'Anchor Mode' : 'Force Mode' }}
+      {{ store.mode === 'fixed' ? 'Support mode' : 'Load mode' }}
     </div>
-
-    <!-- Noise texture overlay for depth -->
-    <div class="noise"></div>
   </div>
 </template>
 
@@ -473,28 +466,16 @@ async function onDownloadResult() {
   overflow: hidden;
 }
 
-/* ============ NOISE OVERLAY ============ */
-.noise {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1000;
-  opacity: 0.025;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-repeat: repeat;
-  background-size: 200px;
-}
-
 /* ============ DROP OVERLAY ============ */
 .drop-overlay {
   position: absolute;
   inset: 0;
   z-index: 500;
-  background: rgba(4, 4, 7, 0.85);
+  background: rgba(20, 23, 28, 0.82);
   display: flex;
   align-items: center;
   justify-content: center;
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(6px);
 }
 
 .drop-ring {
@@ -502,21 +483,20 @@ async function onDownloadResult() {
   flex-direction: column;
   align-items: center;
   gap: 16px;
-  color: var(--accent-cyan);
-  animation: breathe 2s ease-in-out infinite;
+  color: var(--accent);
+  animation: breathe 1.6s ease-in-out infinite;
 }
 
 .drop-icon {
-  width: 80px;
-  height: 80px;
+  width: 72px;
+  height: 72px;
 }
 
 .drop-text {
-  font-family: var(--font-display);
-  font-size: 18px;
-  font-weight: 300;
-  font-style: italic;
-  letter-spacing: 2px;
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.3px;
 }
 
 @keyframes breathe {
@@ -558,10 +538,9 @@ async function onDownloadResult() {
   padding: 1px;
   background: linear-gradient(
     160deg,
-    rgba(0, 224, 196, 0.08) 0%,
-    transparent 40%,
-    transparent 60%,
-    rgba(168, 85, 247, 0.06) 100%
+    rgba(59, 130, 246, 0.12) 0%,
+    transparent 45%,
+    transparent 100%
   );
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
@@ -593,29 +572,19 @@ async function onDownloadResult() {
 
 .logo {
   font-family: var(--font-display);
-  font-size: 32px;
-  font-weight: 300;
-  letter-spacing: 3px;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
   color: var(--text-primary);
   line-height: 1;
-  background: linear-gradient(135deg, var(--text-primary) 0%, var(--accent-cyan) 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
-.logo-rule {
-  width: 32px;
-  height: 1px;
-  background: linear-gradient(90deg, var(--accent-cyan), transparent);
-  margin: 8px 0 6px;
 }
 
 .subtitle {
+  margin-top: 5px;
   font-size: 10px;
-  font-weight: 400;
+  font-weight: 500;
   color: var(--text-tertiary);
-  letter-spacing: 2.5px;
+  letter-spacing: 1.2px;
   text-transform: uppercase;
 }
 
@@ -668,10 +637,10 @@ async function onDownloadResult() {
 }
 
 .section-value {
-  font-family: var(--font-display);
-  font-size: 16px;
+  font-family: var(--font-mono);
+  font-size: 13px;
   font-weight: 500;
-  color: var(--accent-cyan);
+  color: var(--accent);
   text-transform: none;
   letter-spacing: 0;
 }
@@ -785,13 +754,13 @@ async function onDownloadResult() {
   border-radius: 50%;
   background: var(--accent-cyan);
   border: 2px solid var(--bg-void);
-  box-shadow: 0 0 10px rgba(0, 224, 196, 0.4);
+  box-shadow: 0 0 10px rgba(59, 130, 246, 0.4);
   cursor: pointer;
   transition: box-shadow 0.2s;
 }
 
 .slider::-webkit-slider-thumb:hover {
-  box-shadow: 0 0 16px rgba(0, 224, 196, 0.6);
+  box-shadow: 0 0 16px rgba(59, 130, 246, 0.6);
 }
 
 .slider-track {
@@ -809,7 +778,7 @@ async function onDownloadResult() {
 
 .slider-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--accent-cyan), rgba(0, 224, 196, 0.4));
+  background: linear-gradient(90deg, var(--accent-cyan), rgba(59, 130, 246, 0.4));
   border-radius: 2px;
   transition: width 0.05s;
 }
@@ -854,8 +823,8 @@ async function onDownloadResult() {
 }
 
 .marker-count {
-  font-family: var(--font-display);
-  font-size: 20px;
+  font-family: var(--font-mono);
+  font-size: 18px;
   font-weight: 500;
   line-height: 1;
   color: var(--text-primary);
@@ -913,9 +882,9 @@ async function onDownloadResult() {
 }
 
 .field-val {
-  color: var(--accent-cyan);
-  font-family: var(--font-display);
-  font-size: 13px;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -952,7 +921,7 @@ async function onDownloadResult() {
 }
 
 .field-input:focus {
-  border-color: rgba(0, 224, 196, 0.3);
+  border-color: rgba(59, 130, 246, 0.3);
 }
 
 .field-input-wide {
@@ -981,15 +950,15 @@ async function onDownloadResult() {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, rgba(0, 224, 196, 0.12) 0%, rgba(0, 224, 196, 0.04) 100%);
-  border-color: rgba(0, 224, 196, 0.2);
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.12) 0%, rgba(59, 130, 246, 0.04) 100%);
+  border-color: rgba(59, 130, 246, 0.2);
   color: var(--accent-cyan);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, rgba(0, 224, 196, 0.2) 0%, rgba(0, 224, 196, 0.08) 100%);
-  border-color: rgba(0, 224, 196, 0.35);
-  box-shadow: 0 0 20px rgba(0, 224, 196, 0.1);
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.2) 0%, rgba(59, 130, 246, 0.08) 100%);
+  border-color: rgba(59, 130, 246, 0.35);
+  box-shadow: 0 0 20px rgba(59, 130, 246, 0.1);
 }
 
 .btn-primary:disabled {
@@ -998,14 +967,14 @@ async function onDownloadResult() {
 }
 
 .btn-cancel {
-  background: linear-gradient(135deg, rgba(244, 63, 94, 0.12) 0%, rgba(244, 63, 94, 0.04) 100%);
-  border-color: rgba(244, 63, 94, 0.2);
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.12) 0%, rgba(239, 68, 68, 0.04) 100%);
+  border-color: rgba(239, 68, 68, 0.2);
   color: var(--accent-rose);
 }
 
 .btn-cancel:hover {
-  background: linear-gradient(135deg, rgba(244, 63, 94, 0.2) 0%, rgba(244, 63, 94, 0.08) 100%);
-  border-color: rgba(244, 63, 94, 0.35);
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.2) 0%, rgba(239, 68, 68, 0.08) 100%);
+  border-color: rgba(239, 68, 68, 0.35);
 }
 
 .btn-ghost {
@@ -1016,7 +985,7 @@ async function onDownloadResult() {
 
 .btn-ghost:hover:not(:disabled) {
   color: var(--accent-rose);
-  background: rgba(244, 63, 94, 0.06);
+  background: rgba(239, 68, 68, 0.06);
 }
 
 .btn-ghost:disabled {
@@ -1045,16 +1014,16 @@ async function onDownloadResult() {
 
 .progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--accent-cyan), rgba(0, 224, 196, 0.6));
+  background: linear-gradient(90deg, var(--accent-cyan), rgba(59, 130, 246, 0.6));
   border-radius: 2px;
   transition: width 0.3s ease;
 }
 
 .progress-label {
-  font-family: var(--font-display);
-  font-size: 14px;
+  font-family: var(--font-mono);
+  font-size: 12px;
   font-weight: 500;
-  color: var(--accent-cyan);
+  color: var(--accent);
   min-width: 36px;
   text-align: right;
 }
@@ -1080,7 +1049,7 @@ async function onDownloadResult() {
 .stat-val {
   font-size: 11px;
   color: var(--text-secondary);
-  font-family: var(--font-body);
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1089,8 +1058,8 @@ async function onDownloadResult() {
   font-size: 11px;
   color: var(--accent-rose);
   padding: 8px 10px;
-  background: rgba(244, 63, 94, 0.06);
-  border: 1px solid rgba(244, 63, 94, 0.15);
+  background: rgba(239, 68, 68, 0.06);
+  border: 1px solid rgba(239, 68, 68, 0.15);
   border-radius: var(--radius-sm);
 }
 
@@ -1112,14 +1081,14 @@ async function onDownloadResult() {
 }
 
 .grid-toggle:hover {
-  border-color: rgba(0, 224, 196, 0.15);
+  border-color: rgba(59, 130, 246, 0.15);
   color: var(--text-secondary);
 }
 
 .grid-toggle.active {
-  border-color: rgba(0, 224, 196, 0.2);
+  border-color: rgba(59, 130, 246, 0.2);
   color: var(--accent-cyan);
-  background: rgba(0, 224, 196, 0.04);
+  background: rgba(59, 130, 246, 0.04);
 }
 
 /* ============ EYE TOGGLES ============ */
@@ -1140,21 +1109,21 @@ async function onDownloadResult() {
   background: var(--bg-control);
   cursor: pointer;
   transition: all var(--transition);
-  color: var(--accent-cyan);
+  color: var(--text-secondary);
 }
 
 .eye-btn:hover {
-  border-color: rgba(0, 224, 196, 0.2);
-  background: var(--bg-control-active);
+  border-color: rgba(59, 130, 246, 0.25);
+  color: var(--text-primary);
 }
 
 .eye-btn.shut {
   color: var(--text-tertiary);
-  opacity: 0.5;
+  opacity: 0.6;
 }
 
 .eye-btn.result-eye {
-  color: #00ffaa;
+  color: var(--accent);
 }
 
 .eye-btn.result-eye.shut {
@@ -1162,25 +1131,15 @@ async function onDownloadResult() {
 }
 
 .eye-icon {
-  width: 28px;
-  height: 28px;
-  filter: drop-shadow(0 0 4px currentColor);
-  transition: filter var(--transition);
-}
-
-.eye-btn:hover .eye-icon {
-  filter: drop-shadow(0 0 8px currentColor);
-}
-
-.eye-btn.shut .eye-icon {
-  filter: none;
+  width: 26px;
+  height: 26px;
 }
 
 .eye-label {
   font-size: 9px;
   text-transform: uppercase;
-  letter-spacing: 1px;
-  font-weight: 400;
+  letter-spacing: 0.8px;
+  font-weight: 500;
 }
 
 /* ============ HINT ============ */

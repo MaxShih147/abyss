@@ -1,34 +1,47 @@
 :root {
-  --bg-void: #040407;
-  --bg-glass: rgba(8, 8, 16, 0.72);
-  --bg-glass-hover: rgba(12, 12, 24, 0.82);
-  --bg-control: rgba(16, 16, 32, 0.6);
-  --bg-control-active: rgba(20, 20, 48, 0.8);
-  --border-glass: rgba(255, 255, 255, 0.06);
-  --border-glow: rgba(0, 224, 196, 0.15);
+  /* Surfaces — dark professional CAD */
+  --bg-void: #1a1d23;
+  --bg-glass: rgba(35, 39, 47, 0.92);
+  --bg-glass-hover: rgba(42, 47, 56, 0.94);
+  --bg-control: rgba(28, 31, 38, 0.8);
+  --bg-control-active: rgba(59, 130, 246, 0.12);
+  --border-glass: rgba(255, 255, 255, 0.08);
+  --border-glow: rgba(59, 130, 246, 0.45);
 
-  --text-primary: #e2e0ec;
-  --text-secondary: #8886a0;
-  --text-tertiary: #4e4c64;
+  /* Text */
+  --text-primary: #e6e8ec;
+  --text-secondary: #9aa0aa;
+  --text-tertiary: #646b76;
 
-  --accent-cyan: #00e0c4;
-  --accent-cyan-dim: rgba(0, 224, 196, 0.15);
-  --accent-purple: #a855f7;
-  --accent-purple-dim: rgba(168, 85, 247, 0.15);
+  /* Accents */
+  --accent: #3b82f6;
+  --accent-cyan: #3b82f6;          /* alias kept for existing rules */
+  --accent-cyan-dim: rgba(59, 130, 246, 0.15);
+  --accent-dim: rgba(59, 130, 246, 0.15);
+
+  --accent-support: #10b981;       /* fixed support — emerald */
+  --accent-support-dim: rgba(16, 185, 129, 0.18);
+  --accent-purple: #10b981;        /* alias: support marker */
+  --accent-purple-dim: rgba(16, 185, 129, 0.18);
+
+  --accent-load: #f59e0b;          /* load / force — amber */
+  --accent-load-dim: rgba(245, 158, 11, 0.18);
   --accent-amber: #f59e0b;
-  --accent-amber-dim: rgba(245, 158, 11, 0.15);
-  --accent-rose: #f43f5e;
+  --accent-amber-dim: rgba(245, 158, 11, 0.18);
 
-  --font-display: 'Cormorant Garamond', 'Georgia', serif;
-  --font-body: 'DM Sans', system-ui, sans-serif;
+  --accent-rose: #ef4444;          /* danger / cancel */
 
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
+  --font-display: 'Inter', system-ui, sans-serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
   --radius-pill: 100px;
 
-  --blur: 24px;
-  --transition: 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  --blur: 12px;
+  --transition: 0.18s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 * {
@@ -52,15 +65,15 @@ html, body, #app {
 
 /* Scrollbar */
 ::-webkit-scrollbar {
-  width: 4px;
+  width: 6px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.1);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.18);
 }
