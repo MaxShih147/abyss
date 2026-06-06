@@ -13,7 +13,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, StreamingResponse
 
 from server.models import OptimizationParams, ProgressUpdate
-from server.solver import custom_top3d, density_to_stl_bytes, prepare_optimization
+from server.solver import (
+    build_voxel_centers,
+    custom_top3d,
+    density_to_stl_bytes,
+    prepare_optimization,
+    quantize_density_b64,
+)
+
+# Stream a voxel density snapshot every N iterations (plus first + final)
+VOXEL_EVERY = 4
 
 app = FastAPI(title="Abyss Topology Optimization")
 
@@ -32,6 +41,8 @@ class Job:
     progress: list[ProgressUpdate] = field(default_factory=list)
     result_stl: Optional[bytes] = None
     error_message: Optional[str] = None
+    grid_meta: Optional[dict] = None          # {dims, cell, centers(b64), count}
+    voxel_frames: list[dict] = field(default_factory=list)  # [{iteration, density(b64)}]
 
 
 # In-memory job store
@@ -50,7 +61,19 @@ def run_optimization_job(job: Job, stl_bytes: bytes, params: OptimizationParams)
             nelz=params.nelz,
         )
 
-        def on_progress(iteration, objective, volfrac, change, elapsed):
+        # FE voxel grid metadata (element centres) — sent once to the client
+        centers_b64, count = build_voxel_centers(
+            prep["grid_bounds"], params.nelx, params.nely, params.nelz
+        )
+        gb = prep["grid_bounds"]
+        job.grid_meta = {
+            "dims": [params.nelx, params.nely, params.nelz],
+            "cell": [gb["dx"], gb["dy"], gb["dz"]],
+            "centers": centers_b64,
+            "count": count,
+        }
+
+        def on_progress(iteration, objective, volfrac, change, elapsed, xPhys):
             job.progress.append(ProgressUpdate(
                 iteration=iteration,
                 max_iterations=params.max_iterations,
@@ -59,6 +82,11 @@ def run_optimization_job(job: Job, stl_bytes: bytes, params: OptimizationParams)
                 change=round(change, 6),
                 elapsed_seconds=round(elapsed, 2),
             ))
+            if iteration == 1 or iteration % VOXEL_EVERY == 0:
+                job.voxel_frames.append({
+                    "iteration": iteration,
+                    "density": quantize_density_b64(xPhys),
+                })
 
         xPhys = custom_top3d(
             nelx=params.nelx,
@@ -75,6 +103,12 @@ def run_optimization_job(job: Job, stl_bytes: bytes, params: OptimizationParams)
             maxloop=params.max_iterations,
             progress_callback=on_progress,
         )
+
+        # Final converged voxel frame (loop count may not be a VOXEL_EVERY multiple)
+        job.voxel_frames.append({
+            "iteration": -1,
+            "density": quantize_density_b64(xPhys),
+        })
 
         result_bytes = density_to_stl_bytes(xPhys, prep["grid_bounds"])
         job.result_stl = result_bytes
@@ -114,7 +148,20 @@ async def stream_progress(job_id: str):
 
     async def event_generator():
         sent_count = 0
+        voxel_sent = 0
+        grid_sent = False
         while True:
+            # Send the FE grid metadata once (element centres) as soon as ready
+            if not grid_sent and job.grid_meta is not None:
+                yield f'data: {json.dumps({"type": "grid", **job.grid_meta})}\n\n'
+                grid_sent = True
+
+            # Send any new voxel density frames
+            while voxel_sent < len(job.voxel_frames):
+                frame = job.voxel_frames[voxel_sent]
+                yield f'data: {json.dumps({"type": "voxels", **frame})}\n\n'
+                voxel_sent += 1
+
             # Send any new progress updates
             while sent_count < len(job.progress):
                 update = job.progress[sent_count]

@@ -2,7 +2,7 @@
 import { ref, computed } from 'vue'
 import AbyssCanvas from './components/AbyssCanvas.vue'
 import { useRitualStore } from './stores/ritual'
-import { submitOptimization, streamProgress, fetchResult, type ProgressData } from './services/api'
+import { submitOptimization, streamProgress, fetchResult, type ProgressData, type GridMeta, type VoxelFrame } from './services/api'
 
 const store = useRitualStore()
 const canvasRef = ref<InstanceType<typeof AbyssCanvas>>()
@@ -13,6 +13,7 @@ const solverOpen = ref(false)
 const showOriginal = ref(true)
 const showResult = ref(true)
 const showGrid = ref(false)
+const showVoxels = ref(true)
 let stopStream: (() => void) | null = null
 
 const totalMarkers = computed(() => store.fixedSupports.length + store.loadVectors.length)
@@ -68,6 +69,7 @@ async function onRunOptimization() {
 
   store.resetOptimization()
   store.optimization.isRunning = true
+  canvasRef.value?.clearVoxels()
 
   const params = {
     fixed_supports: store.fixedSupports.map(s => ({
@@ -118,6 +120,9 @@ async function onRunOptimization() {
       (msg: string) => {
         store.optimization.isRunning = false
         store.optimization.error = msg
+      },
+      (data: GridMeta | VoxelFrame) => {
+        canvasRef.value?.handleVoxelMessage(data)
       },
     )
   } catch (err) {
@@ -429,8 +434,8 @@ async function onDownloadResult() {
           </button>
         </div>
 
-        <!-- Grid toggle -->
-        <div class="section">
+        <!-- View toggles -->
+        <div class="section view-toggles">
           <button
             :class="['grid-toggle', { active: showGrid }]"
             @click="showGrid = !showGrid; canvasRef?.toggleGrid(showGrid)"
@@ -438,7 +443,16 @@ async function onDownloadResult() {
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
               <path d="M1 4h14M1 8h14M1 12h14M4 1v14M8 1v14M12 1v14" stroke="currentColor" stroke-width="1" stroke-opacity="0.6"/>
             </svg>
-            <span>Grid</span>
+            <span>Platform grid</span>
+          </button>
+          <button
+            :class="['grid-toggle', { active: showVoxels }]"
+            @click="showVoxels = !showVoxels; canvasRef?.toggleVoxels(showVoxels)"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+              <path d="M2 5l6-3 6 3-6 3-6-3z M2 5v6l6 3 M14 5v6l-6 3 M8 8v6" stroke="currentColor" stroke-width="1" stroke-linejoin="round" stroke-opacity="0.7"/>
+            </svg>
+            <span>FE voxels</span>
           </button>
         </div>
 

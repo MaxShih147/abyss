@@ -39,6 +39,24 @@ let loadedMesh: THREE.Mesh | null = null
 // Result mesh overlay
 let resultMesh: THREE.Mesh | null = null
 
+// FE voxel density field (intermediate optimization view)
+let voxelMesh: THREE.InstancedMesh | null = null
+let voxelCenters: Float32Array | null = null   // [x,y,z] * count
+let voxelCell: [number, number, number] = [0, 0, 0]
+let voxelsVisible = true
+const VOXEL_THRESHOLD = 0.12  // hide near-empty elements
+
+function b64ToUint8(b64: string): Uint8Array {
+  const bin = atob(b64)
+  const arr = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i)
+  return arr
+}
+function b64ToFloat32(b64: string): Float32Array {
+  const u8 = b64ToUint8(b64)
+  return new Float32Array(u8.buffer, u8.byteOffset, u8.byteLength / 4)
+}
+
 function initScene() {
   const container = canvasContainer.value!
   const w = container.clientWidth
@@ -494,8 +512,9 @@ function loadSTL(file: File) {
     scene.add(loadedMesh)
     store.stlMesh = loadedMesh
 
-    // Clear existing markers when loading a new mesh
+    // Clear existing markers + stale voxels when loading a new mesh
     clearMarkers()
+    clearVoxels()
 
     // Look at the model's vertical (Z) centre — newBox is already scaled
     controls.target.set(0, 0, (newBox.max.z - newBox.min.z) * 0.5)
@@ -564,8 +583,82 @@ function toggleGrid(visible: boolean) {
   if (gridHelper) gridHelper.visible = visible
 }
 
+// ============ FE VOXEL DENSITY FIELD ============
+function handleVoxelMessage(data: any) {
+  if (data.type === 'grid') setupVoxelGrid(data)
+  else if (data.type === 'voxels') updateVoxelDensity(data)
+}
+
+function setupVoxelGrid(meta: { cell: [number, number, number]; centers: string; count: number }) {
+  clearVoxels()
+  voxelCenters = b64ToFloat32(meta.centers)
+  voxelCell = meta.cell
+
+  // Unit box scaled to full cell size per-instance -> tightly packed grid
+  const geo = new THREE.BoxGeometry(1, 1, 1)
+  const mat = new THREE.MeshStandardMaterial({
+    metalness: 0.0,
+    roughness: 0.9,
+    flatShading: true,
+  })
+  voxelMesh = new THREE.InstancedMesh(geo, mat, meta.count)
+  voxelMesh.count = 0
+  voxelMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+  voxelMesh.visible = voxelsVisible
+  scene.add(voxelMesh)
+}
+
+const _vm = new THREE.Matrix4()
+const _vp = new THREE.Vector3()
+const _vq = new THREE.Quaternion()
+const _vs = new THREE.Vector3()
+const _vc = new THREE.Color()
+
+function updateVoxelDensity(frame: { density: string }) {
+  if (!voxelMesh || !voxelCenters) return
+  const density = b64ToUint8(frame.density)
+  const [cx, cy, cz] = voxelCell
+  let k = 0
+  for (let i = 0; i < density.length; i++) {
+    const d = density[i] / 255
+    if (d < VOXEL_THRESHOLD) continue
+    _vp.set(voxelCenters[i * 3], voxelCenters[i * 3 + 1], voxelCenters[i * 3 + 2])
+    // Full cell size -> elements sit flush against their neighbours
+    _vs.set(cx, cy, cz)
+    _vm.compose(_vp, _vq, _vs)
+    voxelMesh.setMatrixAt(k, _vm)
+    // Density -> colour ramp: dark blue (low) -> cyan -> yellow (high)
+    _vc.setHSL(0.66 - d * 0.5, 0.85, 0.3 + d * 0.32)
+    voxelMesh.setColorAt(k, _vc)
+    k++
+  }
+  voxelMesh.count = k
+  voxelMesh.instanceMatrix.needsUpdate = true
+  if (voxelMesh.instanceColor) voxelMesh.instanceColor.needsUpdate = true
+}
+
+function clearVoxels() {
+  if (voxelMesh) {
+    scene.remove(voxelMesh)
+    voxelMesh.geometry.dispose()
+    ;(voxelMesh.material as THREE.Material).dispose()
+    voxelMesh.dispose()
+    voxelMesh = null
+  }
+  voxelCenters = null
+}
+
+function toggleVoxels(visible: boolean) {
+  voxelsVisible = visible
+  if (voxelMesh) voxelMesh.visible = visible
+}
+
 // Expose for parent
-defineExpose({ loadSTL, clearMarkers, displayResult, clearResult, toggleOriginal, toggleResult, toggleGrid })
+defineExpose({
+  loadSTL, clearMarkers, displayResult, clearResult,
+  toggleOriginal, toggleResult, toggleGrid,
+  handleVoxelMessage, clearVoxels, toggleVoxels,
+})
 
 const initError = ref<string>('')
 
@@ -588,6 +681,7 @@ onBeforeUnmount(() => {
   markerObjects.forEach((obj) => disposeObject(obj))
   markerObjects.clear()
   if (loadedMesh) disposeObject(loadedMesh)
+  clearVoxels()
   renderer.dispose()
   gizmoRenderer?.domElement.removeEventListener('click', onGizmoClick)
   gizmoContainer.value?.removeEventListener('mousedown', onGizmoDragStart)
