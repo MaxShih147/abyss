@@ -469,6 +469,19 @@ function createModelMaterial(variant: 'primary' | 'result'): THREE.MeshStandardM
   })
 }
 
+// Target total element count — keeps cubic cells from exploding on bulky models
+const GRID_ELEMENT_BUDGET = 12000
+
+function autoSizeGrid(sx: number, sy: number, sz: number) {
+  const vol = sx * sy * sz
+  if (vol <= 0) return
+  const cell = Math.cbrt(vol / GRID_ELEMENT_BUDGET)
+  const clamp = (n: number) => Math.max(4, Math.min(200, Math.round(n / cell)))
+  store.solverParams.nelx = clamp(sx)
+  store.solverParams.nely = clamp(sy)
+  store.solverParams.nelz = clamp(sz)
+}
+
 function loadSTL(file: File) {
   const reader = new FileReader()
   reader.onload = (e) => {
@@ -497,6 +510,11 @@ function loadSTL(file: File) {
     const maxDim = Math.max(size.x, size.y, size.z)
     const scale = 3.0 / maxDim
     geometry.scale(scale, scale, scale)
+
+    // Auto-size the FE grid so cells come out (near-)cubic by default:
+    // pick a uniform cell edge from a fixed element budget, then derive
+    // nelx/nely/nelz proportional to the scaled bounding box.
+    autoSizeGrid(size.x * scale, size.y * scale, size.z * scale)
 
     // Re-center so the model sits on the build platform (Z-up: rest on z = 0)
     geometry.computeBoundingBox()
