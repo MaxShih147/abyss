@@ -3,12 +3,14 @@ import { ref, onMounted, onBeforeUnmount } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
+import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { useRitualStore } from '@/stores/ritual'
 
 const store = useRitualStore()
 const canvasContainer = ref<HTMLDivElement>()
 const gizmoContainer = ref<HTMLDivElement>()
+const axesContainer = ref<HTMLDivElement>()
 
 let renderer: THREE.WebGLRenderer
 let camera: THREE.PerspectiveCamera
@@ -29,6 +31,12 @@ let gizmoRaycaster: THREE.Raycaster
 let gizmoDragging = false
 let gizmoDidDrag = false
 let gizmoDragOffset = { x: 0, y: 0 }
+
+// Axes indicator
+let axesRenderer: THREE.WebGLRenderer
+let axesScene: THREE.Scene
+let axesCamera: THREE.OrthographicCamera
+let axesGroup: THREE.Group
 
 // Track 3D objects mapped by marker ID
 const markerObjects = new Map<string, THREE.Object3D>()
@@ -79,7 +87,6 @@ function initScene() {
   scene.add(markerGroup)
 
   // Environment map — adds subtle studio reflections to metallic PBR.
-  // Guarded so a failure here can never break scene init.
   try {
     const pmrem = new THREE.PMREMGenerator(renderer)
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
@@ -99,11 +106,9 @@ function initScene() {
   controls.target.set(0, 0, 0)
 
   // Lighting — clean neutral studio setup
-  // Soft sky/ground ambient for even base illumination
   const hemi = new THREE.HemisphereLight(0xdfe6f0, 0x2a2e36, 0.9)
   scene.add(hemi)
 
-  // Key light — main directional from above the platform (+Z), soft shadows
   const keyLight = new THREE.DirectionalLight(0xffffff, 2.0)
   keyLight.position.set(6, -6, 12)
   keyLight.castShadow = true
@@ -118,12 +123,10 @@ function initScene() {
   keyLight.shadow.bias = -0.0004
   scene.add(keyLight)
 
-  // Fill light — softens shadow side
   const fillLight = new THREE.DirectionalLight(0xffffff, 0.6)
   fillLight.position.set(-6, 3, 4)
   scene.add(fillLight)
 
-  // Subtle blue rim for edge separation
   const rimLight = new THREE.DirectionalLight(0x3b82f6, 0.5)
   rimLight.position.set(-2, 6, 5)
   scene.add(rimLight)
@@ -145,8 +148,69 @@ function initScene() {
 
   // === Gizmo Cube ===
   initGizmo()
+
+  // === Axes Indicator ===
+  initAxes()
 }
 
+// ============ AXES INDICATOR ============
+function makeAxisLabelSprite(text: string, color: string): THREE.Sprite {
+  const canvas = document.createElement('canvas')
+  canvas.width = 64
+  canvas.height = 64
+  const ctx = canvas.getContext('2d')!
+  ctx.font = 'bold 44px Arial'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = color
+  ctx.fillText(text, 32, 34)
+  const tex = new THREE.CanvasTexture(canvas)
+  const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true })
+  const sprite = new THREE.Sprite(mat)
+  sprite.scale.set(0.55, 0.55, 0.55)
+  return sprite
+}
+
+function initAxes() {
+  const el = axesContainer.value!
+  const size = 100
+
+  axesRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+  axesRenderer.setSize(size, size)
+  axesRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+  axesRenderer.setClearColor(0x000000, 0)
+  el.appendChild(axesRenderer.domElement)
+
+  axesScene = new THREE.Scene()
+  axesCamera = new THREE.OrthographicCamera(-2.2, 2.2, 2.2, -2.2, 0.1, 100)
+  axesCamera.position.set(3, -3, 3)
+  axesCamera.lookAt(0, 0, 0)
+
+  axesGroup = new THREE.Group()
+
+  // X — red
+  const xArrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0), 1.3, 0xff3333, 0.28, 0.14)
+  const xLabel = makeAxisLabelSprite('X', '#ff5555')
+  xLabel.position.set(1.75, 0, 0)
+  axesGroup.add(xArrow, xLabel)
+
+  // Y — green
+  const yArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 0), 1.3, 0x33dd33, 0.28, 0.14)
+  const yLabel = makeAxisLabelSprite('Y', '#44ee44')
+  yLabel.position.set(0, 1.75, 0)
+  axesGroup.add(yArrow, yLabel)
+
+  // Z — blue (up)
+  const zArrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, 0), 1.3, 0x4499ff, 0.28, 0.14)
+  const zLabel = makeAxisLabelSprite('Z', '#66aaff')
+  zLabel.position.set(0, 0, 1.75)
+  axesGroup.add(zArrow, zLabel)
+
+  axesScene.add(axesGroup)
+  axesScene.add(new THREE.AmbientLight(0xffffff, 2))
+}
+
+// ============ GIZMO ============
 function makeGizmoFaceTexture(label: string): THREE.CanvasTexture {
   const size = 256
   const cx = size / 2, cy = size / 2
@@ -155,16 +219,13 @@ function makeGizmoFaceTexture(label: string): THREE.CanvasTexture {
   canvas.height = size
   const ctx = canvas.getContext('2d')!
 
-  // Flat face fill
   ctx.fillStyle = '#2c313a'
   ctx.fillRect(0, 0, size, size)
 
-  // Inset border
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)'
   ctx.lineWidth = 4
   ctx.strokeRect(8, 8, size - 16, size - 16)
 
-  // Clean label
   ctx.font = '600 56px Inter, system-ui, sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
@@ -202,13 +263,8 @@ function initGizmo() {
   gizmoCube = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, 1.6), materials)
   gizmoScene.add(gizmoCube)
 
-  // Subtle neutral edge outline for definition
   const edgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.62, 1.62, 1.62))
-  const edgeMat = new THREE.LineBasicMaterial({
-    color: 0x3b82f6,
-    transparent: true,
-    opacity: 0.5,
-  })
+  const edgeMat = new THREE.LineBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.5 })
   gizmoEdgeGlow = new THREE.LineSegments(edgesGeo, edgeMat)
   gizmoScene.add(gizmoEdgeGlow)
 
@@ -217,7 +273,6 @@ function initGizmo() {
   gizmoRaycaster = new THREE.Raycaster()
   gizmoRenderer.domElement.addEventListener('click', onGizmoClick)
 
-  // Dragging support
   el.addEventListener('mousedown', onGizmoDragStart)
   document.addEventListener('mousemove', onGizmoDragMove)
   document.addEventListener('mouseup', onGizmoDragEnd)
@@ -257,7 +312,7 @@ function onGizmoDragEnd() {
 }
 
 function onGizmoClick(event: MouseEvent) {
-  if (gizmoDidDrag) return  // Was a drag, not a click
+  if (gizmoDidDrag) return
   const rect = gizmoRenderer.domElement.getBoundingClientRect()
   const mouse2 = new THREE.Vector2(
     ((event.clientX - rect.left) / rect.width) * 2 - 1,
@@ -271,26 +326,24 @@ function onGizmoClick(event: MouseEvent) {
   const dist = camera.position.distanceTo(controls.target)
   const target = controls.target.clone()
 
-  // Snap camera to face direction (Z-up labels)
   const dirs: THREE.Vector3[] = [
-    new THREE.Vector3(1, 0, 0),   // 0: +X (RIGHT)
-    new THREE.Vector3(-1, 0, 0),  // 1: -X (LEFT)
-    new THREE.Vector3(0, 1, 0),   // 2: +Y (BACK)
-    new THREE.Vector3(0, -1, 0),  // 3: -Y (FRONT)
-    new THREE.Vector3(0, 0, 1),   // 4: +Z (TOP)
-    new THREE.Vector3(0, 0, -1),  // 5: -Z (BOT)
+    new THREE.Vector3(1, 0, 0),   // +X RIGHT
+    new THREE.Vector3(-1, 0, 0),  // -X LEFT
+    new THREE.Vector3(0, 1, 0),   // +Y BACK
+    new THREE.Vector3(0, -1, 0),  // -Y FRONT
+    new THREE.Vector3(0, 0, 1),   // +Z TOP
+    new THREE.Vector3(0, 0, -1),  // -Z BOT
   ]
   const dir = dirs[faceIndex]
   const newPos = target.clone().addScaledVector(dir, dist)
 
-  // Smooth transition
   const startPos = camera.position.clone()
   const startTime = performance.now()
   const duration = 400
 
   function animateSnap() {
     const t = Math.min((performance.now() - startTime) / duration, 1)
-    const ease = 1 - Math.pow(1 - t, 3) // easeOutCubic
+    const ease = 1 - Math.pow(1 - t, 3)
     camera.position.lerpVectors(startPos, newPos, ease)
     camera.lookAt(target)
     controls.update()
@@ -309,6 +362,51 @@ function onResize() {
   renderer.setSize(w, h)
 }
 
+// ============ ORIENT MODE ============
+function alignFaceAsBottom(normal: THREE.Vector3) {
+  if (!loadedMesh) return
+  const quat = new THREE.Quaternion().setFromUnitVectors(normal.normalize(), new THREE.Vector3(0, 0, -1))
+  loadedMesh.geometry.applyMatrix4(new THREE.Matrix4().makeRotationFromQuaternion(quat))
+  loadedMesh.geometry.computeVertexNormals()
+  loadedMesh.geometry.computeBoundingBox()
+  const box = loadedMesh.geometry.boundingBox!
+  loadedMesh.geometry.translate(0, 0, -box.min.z)
+}
+
+function exportGeometryToStore() {
+  if (!loadedMesh) return
+  const exporter = new STLExporter()
+  const tempScene = new THREE.Scene()
+  const tempMesh = new THREE.Mesh(loadedMesh.geometry.clone(), new THREE.MeshBasicMaterial())
+  tempScene.add(tempMesh)
+  const result = exporter.parse(tempScene, { binary: true }) as DataView
+  store.stlArrayBuffer = result.buffer.slice(0)
+}
+
+function confirmOrientation() {
+  if (!loadedMesh) return
+  // Re-floor after any rotation in orient mode
+  loadedMesh.geometry.computeBoundingBox()
+  const box = loadedMesh.geometry.boundingBox!
+  loadedMesh.geometry.translate(0, 0, -box.min.z)
+  loadedMesh.geometry.computeVertexNormals()
+  // Update the STL buffer sent to backend
+  exportGeometryToStore()
+  store.orientingModel = false
+}
+
+function rotateModel(axis: 'x' | 'y' | 'z', deg: number) {
+  if (!loadedMesh) return
+  const rad = (deg * Math.PI) / 180
+  const matrix = new THREE.Matrix4()
+  if (axis === 'x') matrix.makeRotationX(rad)
+  else if (axis === 'y') matrix.makeRotationY(rad)
+  else matrix.makeRotationZ(rad)
+  loadedMesh.geometry.applyMatrix4(matrix)
+  loadedMesh.geometry.computeVertexNormals()
+}
+
+// ============ CLICK HANDLER ============
 function onClick(event: MouseEvent) {
   if (!loadedMesh) return
 
@@ -318,10 +416,19 @@ function onClick(event: MouseEvent) {
 
   raycaster.setFromCamera(mouse, camera)
 
-  // First check if we clicked an existing marker
+  // Orient mode: click a face to place it as the bottom (on XY plane)
+  if (store.orientingModel) {
+    const meshHits = raycaster.intersectObject(loadedMesh, false)
+    if (meshHits.length === 0) return
+    const normal = meshHits[0].face!.normal.clone()
+    normal.transformDirection(loadedMesh.matrixWorld)
+    alignFaceAsBottom(normal)
+    return
+  }
+
+  // Check if we clicked an existing marker
   const markerHits = raycaster.intersectObjects(markerGroup.children, true)
   if (markerHits.length > 0) {
-    // Walk up to find the direct child of markerGroup
     let obj: THREE.Object3D | null = markerHits[0].object
     while (obj && obj.parent !== markerGroup) {
       obj = obj.parent
@@ -345,20 +452,18 @@ function onClick(event: MouseEvent) {
   const hit = meshHits[0]
   const position = hit.point.clone()
   const normal = hit.face!.normal.clone()
-  // Transform normal to world space
   normal.transformDirection(loadedMesh.matrixWorld)
 
   if (store.mode === 'fixed') {
     spawnSupport(position, normal)
   } else {
-    spawnLoad(position, normal)
+    spawnLoad(position)
   }
 }
 
 function spawnSupport(position: THREE.Vector3, normal: THREE.Vector3) {
   const id = store.addFixedSupport(position, normal)
 
-  // Fixed support glyph: a cone (apex on the surface) over a small base disc — emerald
   const group = new THREE.Group()
   group.userData.markerId = id
 
@@ -367,14 +472,10 @@ function spawnSupport(position: THREE.Vector3, normal: THREE.Vector3) {
   const coneRadius = 0.1
   const orient = new THREE.Quaternion().setFromUnitVectors(
     new THREE.Vector3(0, 1, 0),
-    axis.clone().negate(), // local +Y (apex) points toward the surface
+    axis.clone().negate(),
   )
 
-  const mat = new THREE.MeshStandardMaterial({
-    color: 0x10b981,
-    metalness: 0.25,
-    roughness: 0.45,
-  })
+  const mat = new THREE.MeshStandardMaterial({ color: 0x10b981, metalness: 0.25, roughness: 0.45 })
 
   const cone = new THREE.Mesh(new THREE.ConeGeometry(coneRadius, coneHeight, 24), mat)
   cone.quaternion.copy(orient)
@@ -382,7 +483,6 @@ function spawnSupport(position: THREE.Vector3, normal: THREE.Vector3) {
   cone.castShadow = true
   group.add(cone)
 
-  // Footing disc at the outer end of the cone
   const disc = new THREE.Mesh(new THREE.CylinderGeometry(coneRadius * 1.5, coneRadius * 1.5, 0.025, 24), mat)
   disc.quaternion.copy(orient)
   disc.position.copy(position).addScaledVector(axis, coneHeight)
@@ -393,35 +493,22 @@ function spawnSupport(position: THREE.Vector3, normal: THREE.Vector3) {
   markerObjects.set(id, group)
 }
 
-function spawnLoad(position: THREE.Vector3, normal: THREE.Vector3) {
-  const id = store.addLoadVector(position, normal)
+function spawnLoad(position: THREE.Vector3) {
+  // Use the global force direction from the store (not surface normal)
+  const dir = store.forceDirection.clone().normalize()
+  const id = store.addLoadVector(position, dir)
 
-  // Load glyph: a clean arrow along the surface normal + base node — amber
   const group = new THREE.Group()
   group.userData.markerId = id
 
-  const dir = normal.clone().normalize()
-  const mat = new THREE.MeshStandardMaterial({
-    color: 0xf59e0b,
-    metalness: 0.25,
-    roughness: 0.5,
-  })
+  const mat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.25, roughness: 0.5 })
 
-  // Base node at the contact point
   const node = new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 16), mat)
   node.position.copy(position)
   node.castShadow = true
   group.add(node)
 
-  // Arrow showing force direction
-  const arrow = new THREE.ArrowHelper(
-    dir,
-    position.clone(),
-    0.55,    // length
-    0xf59e0b,
-    0.14,    // head length
-    0.08,    // head width
-  )
+  const arrow = new THREE.ArrowHelper(dir, position.clone(), 0.55, 0xf59e0b, 0.14, 0.08)
   group.add(arrow)
 
   markerGroup.add(group)
@@ -443,9 +530,7 @@ function disposeObject(obj: THREE.Object3D) {
 
 function animate() {
   animationId = requestAnimationFrame(animate)
-
   controls.update()
-
   renderer.render(scene, camera)
 
   // Sync gizmo cube orientation with the camera
@@ -454,13 +539,16 @@ function animate() {
     gizmoEdgeGlow.quaternion.copy(gizmoCube.quaternion)
     gizmoRenderer.render(gizmoScene, gizmoCamera)
   }
+
+  // Sync axes indicator with the camera
+  if (axesGroup && axesRenderer) {
+    axesGroup.quaternion.copy(camera.quaternion).invert()
+    axesRenderer.render(axesScene, axesCamera)
+  }
 }
 
 function createModelMaterial(variant: 'primary' | 'result'): THREE.MeshStandardMaterial {
   const isPrimary = variant === 'primary'
-  // Clean neutral engineering material: satin light alloy (primary),
-  // blue-tinted alloy for the optimized result. Low metalness so the model
-  // is clearly lit by direct lights even without an environment map.
   return new THREE.MeshStandardMaterial({
     color: isPrimary ? 0x9aa3ad : 0x6fa0e0,
     metalness: 0.15,
@@ -469,7 +557,6 @@ function createModelMaterial(variant: 'primary' | 'result'): THREE.MeshStandardM
   })
 }
 
-// Target total element count — keeps cubic cells from exploding on bulky models
 const GRID_ELEMENT_BUDGET = 12000
 
 function autoSizeGrid(sx: number, sy: number, sz: number) {
@@ -486,19 +573,16 @@ function loadSTL(file: File) {
   const reader = new FileReader()
   reader.onload = (e) => {
     const arrayBuffer = e.target!.result as ArrayBuffer
-    // Save raw bytes for sending to server
     store.stlArrayBuffer = arrayBuffer.slice(0)
 
     const loader = new STLLoader()
     const geometry = loader.parse(arrayBuffer)
 
-    // Remove old mesh
     if (loadedMesh) {
       scene.remove(loadedMesh)
       disposeObject(loadedMesh)
     }
 
-    // Center and scale
     geometry.computeBoundingBox()
     const box = geometry.boundingBox!
     const center = new THREE.Vector3()
@@ -511,18 +595,13 @@ function loadSTL(file: File) {
     const scale = 3.0 / maxDim
     geometry.scale(scale, scale, scale)
 
-    // Auto-size the FE grid so cells come out (near-)cubic by default:
-    // pick a uniform cell edge from a fixed element budget, then derive
-    // nelx/nely/nelz proportional to the scaled bounding box.
     autoSizeGrid(size.x * scale, size.y * scale, size.z * scale)
 
-    // Re-center so the model sits on the build platform (Z-up: rest on z = 0)
     geometry.computeBoundingBox()
     const newBox = geometry.boundingBox!
     geometry.translate(0, 0, -newBox.min.z)
 
     const material = createModelMaterial('primary')
-
     geometry.computeVertexNormals()
     loadedMesh = new THREE.Mesh(geometry, material)
     loadedMesh.castShadow = true
@@ -530,11 +609,12 @@ function loadSTL(file: File) {
     scene.add(loadedMesh)
     store.stlMesh = loadedMesh
 
-    // Clear existing markers + stale voxels when loading a new mesh
     clearMarkers()
     clearVoxels()
 
-    // Look at the model's vertical (Z) centre — newBox is already scaled
+    // Enter orient mode so user can align the model
+    store.orientingModel = true
+
     controls.target.set(0, 0, (newBox.max.z - newBox.min.z) * 0.5)
     controls.update()
   }
@@ -551,7 +631,6 @@ function clearMarkers() {
 }
 
 function displayResult(buffer: ArrayBuffer) {
-  // Remove old result if any
   clearResult()
 
   const loader = new STLLoader()
@@ -559,13 +638,11 @@ function displayResult(buffer: ArrayBuffer) {
   geometry.computeVertexNormals()
 
   const material = createModelMaterial('result')
-
   resultMesh = new THREE.Mesh(geometry, material)
   resultMesh.castShadow = true
   resultMesh.receiveShadow = true
   scene.add(resultMesh)
 
-  // Fade original mesh back so the optimized result reads clearly
   if (loadedMesh) {
     const mat = loadedMesh.material as THREE.MeshStandardMaterial
     mat.transparent = true
@@ -580,7 +657,6 @@ function clearResult() {
     disposeObject(resultMesh)
     resultMesh = null
   }
-  // Restore original mesh opacity
   if (loadedMesh) {
     const mat = loadedMesh.material as THREE.MeshStandardMaterial
     mat.transparent = false
@@ -612,13 +688,8 @@ function setupVoxelGrid(meta: { cell: [number, number, number]; centers: string;
   voxelCenters = b64ToFloat32(meta.centers)
   voxelCell = meta.cell
 
-  // Unit box scaled to full cell size per-instance -> tightly packed grid
   const geo = new THREE.BoxGeometry(1, 1, 1)
-  const mat = new THREE.MeshStandardMaterial({
-    metalness: 0.0,
-    roughness: 0.9,
-    flatShading: true,
-  })
+  const mat = new THREE.MeshStandardMaterial({ metalness: 0.0, roughness: 0.9, flatShading: true })
   voxelMesh = new THREE.InstancedMesh(geo, mat, meta.count)
   voxelMesh.count = 0
   voxelMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
@@ -641,11 +712,9 @@ function updateVoxelDensity(frame: { density: string }) {
     const d = density[i] / 255
     if (d < VOXEL_THRESHOLD) continue
     _vp.set(voxelCenters[i * 3], voxelCenters[i * 3 + 1], voxelCenters[i * 3 + 2])
-    // Full cell size -> elements sit flush against their neighbours
     _vs.set(cx, cy, cz)
     _vm.compose(_vp, _vq, _vs)
     voxelMesh.setMatrixAt(k, _vm)
-    // Density -> colour ramp: dark blue (low) -> cyan -> yellow (high)
     _vc.setHSL(0.66 - d * 0.5, 0.85, 0.3 + d * 0.32)
     voxelMesh.setColorAt(k, _vc)
     k++
@@ -671,11 +740,11 @@ function toggleVoxels(visible: boolean) {
   if (voxelMesh) voxelMesh.visible = visible
 }
 
-// Expose for parent
 defineExpose({
   loadSTL, clearMarkers, displayResult, clearResult,
   toggleOriginal, toggleResult, toggleGrid,
   handleVoxelMessage, clearVoxels, toggleVoxels,
+  confirmOrientation, rotateModel,
 })
 
 const initError = ref<string>('')
@@ -695,7 +764,6 @@ onBeforeUnmount(() => {
   renderer.domElement.removeEventListener('click', onClick)
   window.removeEventListener('resize', onResize)
 
-  // Dispose everything
   markerObjects.forEach((obj) => disposeObject(obj))
   markerObjects.clear()
   if (loadedMesh) disposeObject(loadedMesh)
@@ -706,12 +774,14 @@ onBeforeUnmount(() => {
   document.removeEventListener('mousemove', onGizmoDragMove)
   document.removeEventListener('mouseup', onGizmoDragEnd)
   gizmoRenderer?.dispose()
+  axesRenderer?.dispose()
 })
 </script>
 
 <template>
   <div ref="canvasContainer" class="abyss-canvas">
     <div ref="gizmoContainer" class="gizmo-wrap"></div>
+    <div ref="axesContainer" class="axes-wrap"></div>
     <pre v-if="initError" class="init-error">{{ initError }}</pre>
   </div>
 </template>
@@ -755,5 +825,14 @@ onBeforeUnmount(() => {
   cursor: grab;
   z-index: 10;
   user-select: none;
+}
+.axes-wrap {
+  position: absolute;
+  bottom: 60px;
+  right: 16px;
+  width: 100px;
+  height: 100px;
+  pointer-events: none;
+  z-index: 10;
 }
 </style>

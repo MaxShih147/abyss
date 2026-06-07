@@ -16,6 +16,34 @@ const showGrid = ref(false)
 const showVoxels = ref(true)
 let stopStream: (() => void) | null = null
 
+// Force direction
+const dirPresets = [
+  { label: '+X', x: 1, y: 0, z: 0 },
+  { label: '-X', x: -1, y: 0, z: 0 },
+  { label: '+Y', x: 0, y: 1, z: 0 },
+  { label: '-Y', x: 0, y: -1, z: 0 },
+  { label: '+Z', x: 0, y: 0, z: 1 },
+  { label: '-Z', x: 0, y: 0, z: -1 },
+]
+const activeDirLabel = ref('-Z')
+const showCustomDir = ref(false)
+const customFx = ref(0)
+const customFy = ref(0)
+const customFz = ref(-1)
+
+function selectDirPreset(p: { label: string; x: number; y: number; z: number }) {
+  activeDirLabel.value = p.label
+  showCustomDir.value = false
+  store.setForceDirection(p.x, p.y, p.z)
+}
+
+function applyCustomDir() {
+  const len = Math.sqrt(customFx.value ** 2 + customFy.value ** 2 + customFz.value ** 2)
+  if (len < 0.001) return
+  activeDirLabel.value = 'custom'
+  store.setForceDirection(customFx.value, customFy.value, customFz.value)
+}
+
 const totalMarkers = computed(() => store.fixedSupports.length + store.loadVectors.length)
 const canRun = computed(() =>
   store.stlArrayBuffer !== null &&
@@ -201,6 +229,32 @@ async function onDownloadResult() {
       </div>
 
       <div class="panel-body" v-show="!panelCollapsed">
+
+        <!-- ===== ORIENT MODE ===== -->
+        <template v-if="store.orientingModel">
+          <div class="section">
+            <div class="section-label">Orient Model</div>
+            <p class="orient-hint">Click the face that will rest on the build plate</p>
+            <button class="btn btn-primary" @click="canvasRef?.confirmOrientation()">
+              Confirm Orientation
+            </button>
+          </div>
+        </template>
+
+        <!-- ===== NORMAL MODE ===== -->
+        <template v-else>
+
+        <!-- Import STL (top — first step) -->
+        <div class="section actions">
+          <button class="btn btn-primary" @click="onLoadSTL">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+              <path d="M2 10v3a1 1 0 001 1h10a1 1 0 001-1v-3M8 2v8M5 7l3 3 3-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            Import STL
+          </button>
+          <input ref="fileInput" type="file" accept=".stl" style="display: none" @change="onFileChange" />
+        </div>
+
         <!-- Mode Selector -->
         <div class="section">
           <div class="section-label">Mode</div>
@@ -228,6 +282,28 @@ async function onDownloadResult() {
           </div>
         </div>
 
+        <!-- Force Direction (visible in Force mode) -->
+        <div class="section" v-if="store.mode === 'load'">
+          <div class="section-label">Force Direction</div>
+          <div class="dir-grid">
+            <button
+              v-for="d in dirPresets"
+              :key="d.label"
+              :class="['dir-btn', { active: activeDirLabel === d.label }]"
+              @click="selectDirPreset(d)"
+            >{{ d.label }}</button>
+          </div>
+          <button class="btn-custom-dir" @click="showCustomDir = !showCustomDir">
+            Custom {{ showCustomDir ? '▲' : '▼' }}
+          </button>
+          <div v-if="showCustomDir" class="custom-dir-row">
+            <input type="number" v-model.number="customFx" placeholder="X" class="field-input" step="0.1" />
+            <input type="number" v-model.number="customFy" placeholder="Y" class="field-input" step="0.1" />
+            <input type="number" v-model.number="customFz" placeholder="Z" class="field-input" step="0.1" />
+            <button class="btn btn-ghost" style="padding: 6px 10px; font-size: 11px" @click="applyCustomDir">Apply</button>
+          </div>
+        </div>
+
         <!-- Volume Fraction -->
         <div class="section">
           <div class="section-label">
@@ -249,7 +325,7 @@ async function onDownloadResult() {
           </div>
         </div>
 
-        <!-- Markers count -->
+        <!-- Markers count + Clear All -->
         <div class="section" v-if="totalMarkers > 0">
           <div class="markers-grid">
             <div class="marker-stat">
@@ -267,6 +343,7 @@ async function onDownloadResult() {
               </div>
             </div>
           </div>
+          <button class="btn btn-ghost" @click="onClearAll" style="margin-top: 4px">Clear All</button>
         </div>
 
         <!-- Solver Settings (collapsible) -->
@@ -410,30 +487,6 @@ async function onDownloadResult() {
           </div>
         </div>
 
-        <!-- File actions -->
-        <div class="section actions">
-          <button class="btn btn-primary" @click="onLoadSTL">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M2 10v3a1 1 0 001 1h10a1 1 0 001-1v-3M8 2v8M5 7l3 3 3-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-            Import STL
-          </button>
-          <input
-            ref="fileInput"
-            type="file"
-            accept=".stl"
-            style="display: none"
-            @change="onFileChange"
-          />
-          <button
-            class="btn btn-ghost"
-            @click="onClearAll"
-            :disabled="totalMarkers === 0"
-          >
-            Clear All
-          </button>
-        </div>
-
         <!-- View toggles -->
         <div class="section view-toggles">
           <button
@@ -461,6 +514,8 @@ async function onDownloadResult() {
           <p>Click surface to place</p>
           <p>Click marker to remove</p>
         </div>
+
+        </template><!-- end normal mode -->
       </div>
     </aside>
 
@@ -1154,6 +1209,122 @@ async function onDownloadResult() {
   text-transform: uppercase;
   letter-spacing: 0.8px;
   font-weight: 500;
+}
+
+/* ============ FORCE DIRECTION ============ */
+.dir-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.dir-btn {
+  padding: 6px 0;
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-sm);
+  background: var(--bg-control);
+  color: var(--text-secondary);
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.dir-btn:hover {
+  background: var(--bg-control-active);
+  color: var(--text-primary);
+  border-color: rgba(255, 140, 0, 0.3);
+}
+
+.dir-btn.active {
+  background: rgba(255, 140, 0, 0.1);
+  border-color: rgba(255, 140, 0, 0.4);
+  color: var(--accent-amber);
+  box-shadow: 0 0 8px rgba(255, 140, 0, 0.15);
+}
+
+.btn-custom-dir {
+  margin-top: 6px;
+  width: 100%;
+  padding: 5px 0;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-family: var(--font-body);
+  font-size: 10px;
+  letter-spacing: 1px;
+  cursor: pointer;
+  text-transform: uppercase;
+  transition: color var(--transition);
+}
+
+.btn-custom-dir:hover {
+  color: var(--text-secondary);
+}
+
+.custom-dir-row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.custom-dir-row .field-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ============ ORIENT ============ */
+.orient-hint {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  margin: 0 0 10px;
+  line-height: 1.5;
+}
+
+.orient-axes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.orient-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.orient-axis {
+  width: 20px;
+  font-size: 12px;
+  font-weight: 700;
+  font-family: var(--font-display);
+  text-align: center;
+  flex-shrink: 0;
+}
+.orient-axis.x { color: #ff5555; }
+.orient-axis.y { color: #44ee44; }
+.orient-axis.z { color: #66aaff; }
+
+.btn-rot {
+  flex: 1;
+  padding: 6px 0;
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-sm);
+  background: var(--bg-control);
+  color: var(--text-secondary);
+  font-family: var(--font-body);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+.btn-rot:hover {
+  background: var(--bg-control-active);
+  color: var(--text-primary);
+  border-color: rgba(255,255,255,0.15);
 }
 
 /* ============ HINT ============ */
