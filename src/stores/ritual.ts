@@ -64,6 +64,12 @@ export const useRitualStore = defineStore('ritual', () => {
   })
 
   const stlArrayBuffer = shallowRef<ArrayBuffer | null>(null)
+  const orientingModel = ref(false)
+  const forceDirection = shallowRef<THREE.Vector3>(new THREE.Vector3(0, 0, -1))
+
+  function setForceDirection(x: number, y: number, z: number) {
+    forceDirection.value = new THREE.Vector3(x, y, z).normalize()
+  }
 
   let nextId = 0
   function genId() {
@@ -122,11 +128,14 @@ export const useRitualStore = defineStore('ritual', () => {
     solverParams,
     optimization,
     stlArrayBuffer,
+    orientingModel,
+    forceDirection,
     setMode,
     addFixedSupport,
     addLoadVector,
     removeMarker,
     clearAll,
     resetOptimization,
+    setForceDirection,
   }
 })

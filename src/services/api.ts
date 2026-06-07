@@ -26,11 +26,26 @@ export async function submitOptimization(
   return res.json()
 }
 
+export interface GridMeta {
+  type: 'grid'
+  dims: [number, number, number]
+  cell: [number, number, number]
+  centers: string  // base64 float32 [x,y,z]*count
+  count: number
+}
+
+export interface VoxelFrame {
+  type: 'voxels'
+  iteration: number
+  density: string  // base64 uint8 [count]
+}
+
 export function streamProgress(
   jobId: string,
   onProgress: (data: ProgressData) => void,
   onComplete: () => void,
   onError: (msg: string) => void,
+  onVoxel?: (data: GridMeta | VoxelFrame) => void,
 ): () => void {
   const es = new EventSource(`${API_BASE}/api/optimize/${jobId}/progress`)
 
@@ -42,6 +57,8 @@ export function streamProgress(
     } else if (data.status === 'error') {
       es.close()
       onError(data.message || 'Unknown error')
+    } else if (data.type === 'grid' || data.type === 'voxels') {
+      onVoxel?.(data as GridMeta | VoxelFrame)
     } else {
       onProgress(data as ProgressData)
     }

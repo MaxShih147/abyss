@@ -3,6 +3,7 @@ Custom topology optimization solver that accepts arbitrary boundary conditions
 from user-placed markers, wrapping pytopo3d internals.
 """
 
+import base64
 import time
 from io import BytesIO
 from typing import Callable, Optional
@@ -36,8 +37,13 @@ from server.models import FixedSupportParam, LoadVectorParam
 
 
 def _transform_mesh(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
-    """Replicate the frontend's STL transform (AbyssCanvas.vue lines 391-406):
-    center at origin, uniform scale to 3.0/max_dim, shift bottom to y=0."""
+    """Replicate the frontend's STL transform (AbyssCanvas.vue loadSTL):
+    center at origin, uniform scale to 3.0/max_dim, shift bottom to z=0.
+
+    The frontend is a Z-up world (3D-printing convention: build platform on
+    the XY plane), so the model rests on z=0. Marker positions and the result
+    mesh must share this exact frame for supports/loads and the optimized
+    geometry to line up with the original."""
     bounds = mesh.bounds  # (2, 3): min, max
     center = (bounds[0] + bounds[1]) / 2.0
     mesh.vertices -= center
@@ -48,10 +54,38 @@ def _transform_mesh(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
         scale = 3.0 / max_dim
         mesh.vertices *= scale
 
-    # Shift bottom to y=0
-    new_min_y = mesh.vertices[:, 1].min()
-    mesh.vertices[:, 1] -= new_min_y
+    # Shift bottom to z=0 (rest on the build platform)
+    new_min_z = mesh.vertices[:, 2].min()
+    mesh.vertices[:, 2] -= new_min_z
     return mesh
+
+
+def build_voxel_centers(grid_bounds: dict, nelx: int, nely: int, nelz: int):
+    """World-space centre of every FE element, flattened in the same C-order as
+    xPhys.reshape(-1) (axes: ey, ex, ez). Returns (base64 float32 xyz, count).
+
+    Uses the exact same index->world mapping as the grid build and
+    density_to_stl_bytes (note the inverted Y axis) so the voxels overlay the
+    displayed mesh perfectly."""
+    bbox_min = np.asarray(grid_bounds["bbox_min"], dtype=np.float64)
+    bbox_max = np.asarray(grid_bounds["bbox_max"], dtype=np.float64)
+    dx, dy, dz = grid_bounds["dx"], grid_bounds["dy"], grid_bounds["dz"]
+
+    ey, ex, ez = np.meshgrid(
+        np.arange(nely), np.arange(nelx), np.arange(nelz), indexing="ij"
+    )  # each shape (nely, nelx, nelz)
+    cx = bbox_min[0] + (ex + 0.5) * dx
+    cy = bbox_max[1] - (ey + 0.5) * dy  # y inverted (matches grid + result mesh)
+    cz = bbox_min[2] + (ez + 0.5) * dz
+
+    centers = np.stack([cx, cy, cz], axis=-1).reshape(-1, 3).astype(np.float32)
+    return base64.b64encode(centers.tobytes()).decode("ascii"), int(centers.shape[0])
+
+
+def quantize_density_b64(xPhys: np.ndarray) -> str:
+    """Flatten density to uint8 (0-255), C-order matching build_voxel_centers."""
+    q = np.clip(np.ascontiguousarray(xPhys).reshape(-1) * 255.0, 0, 255).astype(np.uint8)
+    return base64.b64encode(q.tobytes()).decode("ascii")
 
 
 def prepare_optimization(
@@ -300,7 +334,7 @@ def custom_top3d(
         elapsed = time.time() - t_global_start
 
         if progress_callback:
-            progress_callback(loop, c, current_vf, change, elapsed)
+            progress_callback(loop, c, current_vf, change, elapsed, xPhys)
 
     return xPhys
 
