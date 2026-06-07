@@ -38,6 +38,9 @@ let axesScene: THREE.Scene
 let axesCamera: THREE.OrthographicCamera
 let axesGroup: THREE.Group
 
+// Floor XY axes (always visible in main scene)
+let floorAxesGroup: THREE.Group
+
 // Track 3D objects mapped by marker ID
 const markerObjects = new Map<string, THREE.Object3D>()
 // Group for all markers so raycasting can check them
@@ -146,11 +149,75 @@ function initScene() {
   renderer.domElement.addEventListener('click', onClick)
   window.addEventListener('resize', onResize)
 
+  // === Floor XY Axes (always visible) ===
+  initFloorAxes()
+
   // === Gizmo Cube ===
   initGizmo()
 
   // === Axes Indicator ===
   initAxes()
+}
+
+// ============ FLOOR XY AXES ============
+function initFloorAxes() {
+  floorAxesGroup = new THREE.Group()
+  const z = 0.005  // just above Z=0 to avoid z-fighting with grid
+
+  // X axis line — red
+  const xGeo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(-10, 0, z),
+    new THREE.Vector3(10, 0, z),
+  ])
+  floorAxesGroup.add(new THREE.Line(xGeo, new THREE.LineBasicMaterial({ color: 0xff4444, transparent: true, opacity: 0.9 })))
+
+  // Y axis line — green
+  const yGeo = new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(0, -10, z),
+    new THREE.Vector3(0, 10, z),
+  ])
+  floorAxesGroup.add(new THREE.Line(yGeo, new THREE.LineBasicMaterial({ color: 0x44dd44, transparent: true, opacity: 0.9 })))
+
+  // X label
+  const xLabel = makeFloorLabel('X', '#ff5555')
+  xLabel.position.set(10.8, 0, 0.3)
+  floorAxesGroup.add(xLabel)
+
+  // Y label
+  const yLabel = makeFloorLabel('Y', '#44ee44')
+  yLabel.position.set(0, 10.8, 0.3)
+  floorAxesGroup.add(yLabel)
+
+  // Z arrow pointing up from origin
+  const zArrow = new THREE.ArrowHelper(
+    new THREE.Vector3(0, 0, 1),
+    new THREE.Vector3(0, 0, 0),
+    1.5, 0x4499ff, 0.35, 0.18
+  )
+  floorAxesGroup.add(zArrow)
+
+  // Z label
+  const zLabel = makeFloorLabel('Z', '#66aaff')
+  zLabel.position.set(0.4, 0, 1.9)
+  floorAxesGroup.add(zLabel)
+
+  scene.add(floorAxesGroup)
+}
+
+function makeFloorLabel(text: string, color: string): THREE.Sprite {
+  const canvas = document.createElement('canvas')
+  canvas.width = 96
+  canvas.height = 96
+  const ctx = canvas.getContext('2d')!
+  ctx.font = 'bold 64px Arial'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = color
+  ctx.fillText(text, 48, 52)
+  const mat = new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), depthTest: false, transparent: true })
+  const sprite = new THREE.Sprite(mat)
+  sprite.scale.set(0.6, 0.6, 0.6)
+  return sprite
 }
 
 // ============ AXES INDICATOR ============
@@ -183,7 +250,8 @@ function initAxes() {
 
   axesScene = new THREE.Scene()
   axesCamera = new THREE.OrthographicCamera(-2.2, 2.2, 2.2, -2.2, 0.1, 100)
-  axesCamera.position.set(3, -3, 3)
+  axesCamera.position.set(0, 0, 10)  // straight along Z — no extra rotation
+  axesCamera.up.set(0, 1, 0)
   axesCamera.lookAt(0, 0, 0)
 
   axesGroup = new THREE.Group()
@@ -393,6 +461,15 @@ function confirmOrientation() {
   // Update the STL buffer sent to backend
   exportGeometryToStore()
   store.orientingModel = false
+
+  // Reset camera to standard Z-up isometric view so gizmo/axes look correct
+  const height = box.max.z - box.min.z
+  const cx = (box.max.x + box.min.x) / 2
+  const cy = (box.max.y + box.min.y) / 2
+  controls.target.set(cx, cy, height * 0.5)
+  camera.position.set(cx + 6, cy - 7, height * 0.5 + 5)
+  camera.up.set(0, 0, 1)
+  controls.update()
 }
 
 function rotateModel(axis: 'x' | 'y' | 'z', deg: number) {
@@ -533,10 +610,13 @@ function animate() {
   controls.update()
   renderer.render(scene, camera)
 
-  // Sync gizmo cube orientation with the camera
+  // Orbit gizmo camera in sync with main camera — cube stays fixed, camera moves
   if (gizmoCube && gizmoCamera) {
-    gizmoCube.quaternion.copy(camera.quaternion).invert()
-    gizmoEdgeGlow.quaternion.copy(gizmoCube.quaternion)
+    const pos = new THREE.Vector3(0, 0, 5).applyQuaternion(camera.quaternion)
+    gizmoCamera.position.copy(pos)
+    gizmoCamera.quaternion.copy(camera.quaternion)
+    gizmoCube.quaternion.identity()
+    gizmoEdgeGlow.quaternion.identity()
     gizmoRenderer.render(gizmoScene, gizmoCamera)
   }
 
