@@ -10,6 +10,15 @@ class Vec3(BaseModel):
 class FixedSupportParam(BaseModel):
     position: Vec3
     normal: Vec3
+    # Translational DOFs — applied by the solver (H8 solid elements)
+    fix_x: bool = True
+    fix_y: bool = True
+    fix_z: bool = True
+    # Rotational DOFs — accepted for UI completeness; H8 solids have no
+    # rotational DOFs, so these currently have no effect on the solve.
+    fix_rx: bool = True
+    fix_ry: bool = True
+    fix_rz: bool = True
 
 
 class LoadVectorParam(BaseModel):

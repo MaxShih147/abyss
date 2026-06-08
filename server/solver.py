@@ -208,7 +208,12 @@ def prepare_optimization(
             dof_x = 3 * nid - 3
             dof_y = 3 * nid - 2
             dof_z = 3 * nid - 1
-            fixed_dofs.update([dof_x, dof_y, dof_z])
+            if fs.fix_x:
+                fixed_dofs.add(dof_x)
+            if fs.fix_y:
+                fixed_dofs.add(dof_y)
+            if fs.fix_z:
+                fixed_dofs.add(dof_z)
 
     fixeddof0 = np.array(sorted(fixed_dofs), dtype=int)
     all_dofs = np.arange(ndof)

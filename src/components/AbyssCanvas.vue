@@ -10,6 +10,11 @@ const store = useRitualStore()
 const canvasContainer = ref<HTMLDivElement>()
 const gizmoContainer = ref<HTMLDivElement>()
 
+// Floating marker-editor UI: emit screen position of the selected marker
+export interface MarkerUI { id: string; kind: 'support' | 'load'; x: number; y: number }
+const emit = defineEmits<{ (e: 'markerui', value: MarkerUI | null): void }>()
+let selectedMarkerId: string | null = null
+
 let renderer: THREE.WebGLRenderer
 let camera: THREE.PerspectiveCamera
 let scene: THREE.Scene
@@ -97,6 +102,8 @@ function initScene() {
   controls.enableDamping = true
   controls.dampingFactor = 0.08
   controls.target.set(0, 0, 0)
+  // Keep the floating marker editor glued to its marker as the camera moves
+  controls.addEventListener('change', () => { if (selectedMarkerId) emitMarkerUI() })
 
   // Lighting — clean neutral studio setup
   // Soft sky/ground ambient for even base illumination
@@ -307,6 +314,7 @@ function onResize() {
   camera.aspect = w / h
   camera.updateProjectionMatrix()
   renderer.setSize(w, h)
+  if (selectedMarkerId) emitMarkerUI()
 }
 
 function onClick(event: MouseEvent) {
@@ -318,114 +326,170 @@ function onClick(event: MouseEvent) {
 
   raycaster.setFromCamera(mouse, camera)
 
-  // First check if we clicked an existing marker
+  // Click an existing marker -> select it (opens the floating editor)
   const markerHits = raycaster.intersectObjects(markerGroup.children, true)
   if (markerHits.length > 0) {
-    // Walk up to find the direct child of markerGroup
     let obj: THREE.Object3D | null = markerHits[0].object
-    while (obj && obj.parent !== markerGroup) {
-      obj = obj.parent
-    }
-    if (obj) {
-      const markerId = obj.userData.markerId as string
-      if (markerId) {
-        store.removeMarker(markerId)
-        markerGroup.remove(obj)
-        disposeObject(obj)
-        markerObjects.delete(markerId)
-        return
-      }
+    while (obj && obj.parent !== markerGroup) obj = obj.parent
+    const markerId = obj?.userData.markerId as string | undefined
+    if (markerId) {
+      selectMarker(markerId)
+      return
     }
   }
 
-  // Raycast against the loaded mesh
+  // Click the model surface -> place a new marker and select it
   const meshHits = raycaster.intersectObject(loadedMesh, false)
-  if (meshHits.length === 0) return
+  if (meshHits.length === 0) {
+    selectMarker(null) // clicked empty space -> close editor
+    return
+  }
 
   const hit = meshHits[0]
   const position = hit.point.clone()
   const normal = hit.face!.normal.clone()
-  // Transform normal to world space
   normal.transformDirection(loadedMesh.matrixWorld)
 
-  if (store.mode === 'fixed') {
-    spawnSupport(position, normal)
-  } else {
-    spawnLoad(position, normal)
-  }
+  const id = store.mode === 'fixed' ? spawnSupport(position, normal) : spawnLoad(position, normal)
+  selectMarker(id)
 }
 
-function spawnSupport(position: THREE.Vector3, normal: THREE.Vector3) {
+// --- floating marker editor: selection + screen projection ---
+function markerWorldPos(id: string): THREE.Vector3 | null {
+  const s = store.fixedSupports.find(s => s.id === id)
+  if (s) return s.position
+  const l = store.loadVectors.find(l => l.id === id)
+  return l ? l.position : null
+}
+
+function emitMarkerUI() {
+  if (!selectedMarkerId) { emit('markerui', null); return }
+  const pos = markerWorldPos(selectedMarkerId)
+  if (!pos) { emit('markerui', null); return }
+  const kind: 'support' | 'load' =
+    store.fixedSupports.some(s => s.id === selectedMarkerId) ? 'support' : 'load'
+  const rect = renderer.domElement.getBoundingClientRect()
+  const v = pos.clone().project(camera)
+  emit('markerui', {
+    id: selectedMarkerId,
+    kind,
+    x: (v.x * 0.5 + 0.5) * rect.width + rect.left,
+    y: (-v.y * 0.5 + 0.5) * rect.height + rect.top,
+  })
+}
+
+function selectMarker(id: string | null) {
+  selectedMarkerId = id
+  emitMarkerUI()
+}
+
+// --- placement: create the store entry (defaults), then build its glyph ---
+function spawnSupport(position: THREE.Vector3, normal: THREE.Vector3): string {
   const id = store.addFixedSupport(position, normal)
+  const s = store.fixedSupports.find(s => s.id === id)
+  if (s) buildSupportGlyph(s)
+  return id
+}
 
-  // Fixed support glyph: a cone (apex on the surface) over a small base disc — emerald
+function spawnLoad(position: THREE.Vector3, normal: THREE.Vector3): string {
+  const dir = normal.clone().normalize()
+  const id = store.addLoadVector(position, dir, 1.0, normal)
+  const l = store.loadVectors.find(l => l.id === id)
+  if (l) buildLoadGlyph(l)
+  return id
+}
+
+function buildSupportGlyph(s: { id: string; position: THREE.Vector3; normal: THREE.Vector3; dofs: { dx: boolean; dy: boolean; dz: boolean } }) {
+  // Fixed support glyph: cone (apex on surface) + footing disc — emerald
   const group = new THREE.Group()
-  group.userData.markerId = id
+  group.userData.markerId = s.id
 
-  const axis = normal.clone().normalize()
+  const axis = s.normal.clone().normalize()
   const coneHeight = 0.22
   const coneRadius = 0.1
   const orient = new THREE.Quaternion().setFromUnitVectors(
     new THREE.Vector3(0, 1, 0),
-    axis.clone().negate(), // local +Y (apex) points toward the surface
+    axis.clone().negate(),
   )
-
-  const mat = new THREE.MeshStandardMaterial({
-    color: 0x10b981,
-    metalness: 0.25,
-    roughness: 0.45,
-  })
+  const mat = new THREE.MeshStandardMaterial({ color: 0x10b981, metalness: 0.25, roughness: 0.45 })
 
   const cone = new THREE.Mesh(new THREE.ConeGeometry(coneRadius, coneHeight, 24), mat)
   cone.quaternion.copy(orient)
-  cone.position.copy(position).addScaledVector(axis, coneHeight / 2)
+  cone.position.copy(s.position).addScaledVector(axis, coneHeight / 2)
   cone.castShadow = true
   group.add(cone)
 
-  // Footing disc at the outer end of the cone
   const disc = new THREE.Mesh(new THREE.CylinderGeometry(coneRadius * 1.5, coneRadius * 1.5, 0.025, 24), mat)
   disc.quaternion.copy(orient)
-  disc.position.copy(position).addScaledVector(axis, coneHeight)
+  disc.position.copy(s.position).addScaledVector(axis, coneHeight)
   disc.castShadow = true
   group.add(disc)
 
+  // Constrained translational-DOF indicators (X=red, Y=green, Z=blue)
+  const axisDefs: [boolean, THREE.Vector3, number][] = [
+    [s.dofs.dx, new THREE.Vector3(1, 0, 0), 0xef4444],
+    [s.dofs.dy, new THREE.Vector3(0, 1, 0), 0x22c55e],
+    [s.dofs.dz, new THREE.Vector3(0, 0, 1), 0x3b82f6],
+  ]
+  for (const [on, dir, color] of axisDefs) {
+    if (!on) continue
+    const barMat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.4, metalness: 0.1, roughness: 0.6 })
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.18, 8), barMat)
+    bar.quaternion.copy(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir))
+    bar.position.copy(s.position)
+    group.add(bar)
+  }
+
   markerGroup.add(group)
-  markerObjects.set(id, group)
+  markerObjects.set(s.id, group)
 }
 
-function spawnLoad(position: THREE.Vector3, normal: THREE.Vector3) {
-  const id = store.addLoadVector(position, normal)
-
-  // Load glyph: a clean arrow along the surface normal + base node — amber
+function buildLoadGlyph(l: { id: string; position: THREE.Vector3; direction: THREE.Vector3; magnitude: number }) {
+  // Load glyph: arrow along the force direction + base node — amber
   const group = new THREE.Group()
-  group.userData.markerId = id
+  group.userData.markerId = l.id
 
-  const dir = normal.clone().normalize()
-  const mat = new THREE.MeshStandardMaterial({
-    color: 0xf59e0b,
-    metalness: 0.25,
-    roughness: 0.5,
-  })
+  const dir = l.direction.clone()
+  if (dir.lengthSq() < 1e-9) dir.set(0, 0, -1)
+  dir.normalize()
 
-  // Base node at the contact point
+  const mat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.25, roughness: 0.5 })
   const node = new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 16), mat)
-  node.position.copy(position)
+  node.position.copy(l.position)
   node.castShadow = true
   group.add(node)
 
-  // Arrow showing force direction
-  const arrow = new THREE.ArrowHelper(
-    dir,
-    position.clone(),
-    0.55,    // length
-    0xf59e0b,
-    0.14,    // head length
-    0.08,    // head width
-  )
+  // Arrow length scales mildly with magnitude (clamped for sane sizes)
+  const len = 0.4 + Math.min(Math.abs(l.magnitude), 5) * 0.08
+  const arrow = new THREE.ArrowHelper(dir, l.position.clone(), len, 0xf59e0b, 0.14, 0.08)
   group.add(arrow)
 
   markerGroup.add(group)
-  markerObjects.set(id, group)
+  markerObjects.set(l.id, group)
+}
+
+function removeMarkerById(id: string) {
+  const obj = markerObjects.get(id)
+  if (obj) {
+    markerGroup.remove(obj)
+    disposeObject(obj)
+    markerObjects.delete(id)
+  }
+  store.removeMarker(id)
+  if (selectedMarkerId === id) selectMarker(null)
+}
+
+function rebuildMarker(id: string) {
+  const obj = markerObjects.get(id)
+  if (obj) {
+    markerGroup.remove(obj)
+    disposeObject(obj)
+    markerObjects.delete(id)
+  }
+  const s = store.fixedSupports.find(s => s.id === id)
+  if (s) { buildSupportGlyph(s); return }
+  const l = store.loadVectors.find(l => l.id === id)
+  if (l) buildLoadGlyph(l)
 }
 
 function disposeObject(obj: THREE.Object3D) {
@@ -548,6 +612,7 @@ function clearMarkers() {
   })
   markerObjects.clear()
   store.clearAll()
+  selectMarker(null)
 }
 
 function displayResult(buffer: ArrayBuffer) {
@@ -676,6 +741,7 @@ defineExpose({
   loadSTL, clearMarkers, displayResult, clearResult,
   toggleOriginal, toggleResult, toggleGrid,
   handleVoxelMessage, clearVoxels, toggleVoxels,
+  rebuildMarker, removeMarkerById,
 })
 
 const initError = ref<string>('')

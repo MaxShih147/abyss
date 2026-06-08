@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import AbyssCanvas from './components/AbyssCanvas.vue'
+import AbyssCanvas, { type MarkerUI } from './components/AbyssCanvas.vue'
 import { useRitualStore } from './stores/ritual'
 import { submitOptimization, streamProgress, fetchResult, type ProgressData, type GridMeta, type VoxelFrame } from './services/api'
 
@@ -15,6 +15,24 @@ const showResult = ref(true)
 const showGrid = ref(false)
 const showVoxels = ref(true)
 let stopStream: (() => void) | null = null
+
+// Floating per-marker editor
+const markerUI = ref<MarkerUI | null>(null)
+const dofAxes = [
+  { key: 'dx', label: 'dX' }, { key: 'dy', label: 'dY' }, { key: 'dz', label: 'dZ' },
+  { key: 'rx', label: 'rX' }, { key: 'ry', label: 'rY' }, { key: 'rz', label: 'rZ' },
+] as const
+
+const editedSupport = computed(() =>
+  markerUI.value?.kind === 'support'
+    ? store.fixedSupports.find(s => s.id === markerUI.value!.id) ?? null
+    : null,
+)
+const editedLoad = computed(() =>
+  markerUI.value?.kind === 'load'
+    ? store.loadVectors.find(l => l.id === markerUI.value!.id) ?? null
+    : null,
+)
 
 const totalMarkers = computed(() => store.fixedSupports.length + store.loadVectors.length)
 const canRun = computed(() =>
@@ -75,6 +93,12 @@ async function onRunOptimization() {
     fixed_supports: store.fixedSupports.map(s => ({
       position: { x: s.position.x, y: s.position.y, z: s.position.z },
       normal: { x: s.normal.x, y: s.normal.y, z: s.normal.z },
+      fix_x: s.dofs.dx,
+      fix_y: s.dofs.dy,
+      fix_z: s.dofs.dz,
+      fix_rx: s.dofs.rx,
+      fix_ry: s.dofs.ry,
+      fix_rz: s.dofs.rz,
     })),
     load_vectors: store.loadVectors.map(l => ({
       position: { x: l.position.x, y: l.position.y, z: l.position.z },
@@ -170,7 +194,7 @@ async function onDownloadResult() {
     @drop="onDrop"
   >
     <!-- Full-bleed 3D viewport -->
-    <AbyssCanvas ref="canvasRef" />
+    <AbyssCanvas ref="canvasRef" @markerui="markerUI = $event" />
 
     <!-- Drop overlay -->
     <Transition name="fade">
@@ -228,6 +252,14 @@ async function onDownloadResult() {
           </div>
         </div>
 
+        <!-- Hint when no markers / in a placement mode -->
+        <div class="section">
+          <p class="field-hint">
+            Click the model surface to place a {{ store.mode === 'fixed' ? 'support' : 'load' }}.
+            Each one gets its own panel below.
+          </p>
+        </div>
+
         <!-- Volume Fraction -->
         <div class="section">
           <div class="section-label">
@@ -249,7 +281,7 @@ async function onDownloadResult() {
           </div>
         </div>
 
-        <!-- Markers count -->
+        <!-- Marker counts -->
         <div class="section" v-if="totalMarkers > 0">
           <div class="markers-grid">
             <div class="marker-stat">
@@ -267,6 +299,7 @@ async function onDownloadResult() {
               </div>
             </div>
           </div>
+          <p class="field-hint">Click a marker to edit its DOF / force.</p>
         </div>
 
         <!-- Solver Settings (collapsible) -->
@@ -458,11 +491,61 @@ async function onDownloadResult() {
 
         <!-- Hint -->
         <div class="hint">
-          <p>Click surface to place</p>
-          <p>Click marker to remove</p>
+          <p>Click surface to place a marker</p>
+          <p>Click a marker to edit it</p>
         </div>
       </div>
     </aside>
+
+    <!-- Floating per-marker editor (anchored at the marker) -->
+    <div
+      v-if="markerUI && (editedSupport || editedLoad)"
+      class="float-panel"
+      :style="{ left: markerUI.x + 'px', top: markerUI.y + 'px' }"
+    >
+      <!-- Support: 6 DOF -->
+      <template v-if="editedSupport">
+        <div class="float-head">
+          <span class="card-dot fixed"></span>
+          <span class="float-title">Support</span>
+          <button class="float-x" @click="markerUI = null" title="Close">×</button>
+        </div>
+        <div class="float-sub">Constrained DOF</div>
+        <div class="dof-grid">
+          <button
+            v-for="ax in dofAxes"
+            :key="ax.key"
+            :class="['dof-btn', { active: editedSupport.dofs[ax.key] }]"
+            @click="editedSupport.dofs[ax.key] = !editedSupport.dofs[ax.key]; canvasRef?.rebuildMarker(editedSupport.id)"
+          >{{ ax.label }}</button>
+        </div>
+        <p class="float-note">rX/rY/rZ have no effect on solid (H8) elements.</p>
+        <button class="float-remove" @click="canvasRef?.removeMarkerById(editedSupport.id)">Remove support</button>
+      </template>
+
+      <!-- Load: direction + magnitude -->
+      <template v-else-if="editedLoad">
+        <div class="float-head">
+          <span class="card-dot load"></span>
+          <span class="float-title">Load</span>
+          <button class="float-x" @click="markerUI = null" title="Close">×</button>
+        </div>
+        <div class="card-row">
+          <span class="card-row-label">Direction</span>
+          <div class="field-inputs-triple">
+            <input type="number" step="0.1" v-model.number="editedLoad.direction.x" @change="canvasRef?.rebuildMarker(editedLoad.id)" class="field-input" title="X" />
+            <input type="number" step="0.1" v-model.number="editedLoad.direction.y" @change="canvasRef?.rebuildMarker(editedLoad.id)" class="field-input" title="Y" />
+            <input type="number" step="0.1" v-model.number="editedLoad.direction.z" @change="canvasRef?.rebuildMarker(editedLoad.id)" class="field-input" title="Z" />
+          </div>
+        </div>
+        <div class="card-row">
+          <span class="card-row-label">Magnitude</span>
+          <input type="number" step="0.1" min="0" v-model.number="editedLoad.magnitude" @change="canvasRef?.rebuildMarker(editedLoad.id)" class="field-input field-input-wide" />
+          <button class="card-mini" @click="editedLoad.direction.set(editedLoad.normal.x, editedLoad.normal.y, editedLoad.normal.z); canvasRef?.rebuildMarker(editedLoad.id)" title="Reset to surface normal">↻ normal</button>
+        </div>
+        <button class="float-remove" @click="canvasRef?.removeMarkerById(editedLoad.id)">Remove load</button>
+      </template>
+    </div>
 
     <!-- Floating mode badge (bottom center) -->
     <div class="mode-badge">
@@ -940,6 +1023,215 @@ async function onDownloadResult() {
 
 .field-input-wide {
   max-width: 80px;
+}
+
+/* ============ DOF / FORCE CONFIG ============ */
+.dof-toggles {
+  display: flex;
+  gap: 6px;
+}
+
+.dof-btn {
+  flex: 1;
+  padding: 8px 0;
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-md);
+  background: var(--bg-control);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.dof-btn:hover {
+  color: var(--text-secondary);
+}
+
+.dof-btn.active { color: var(--accent); border-color: rgba(59, 130, 246, 0.5); background: rgba(59, 130, 246, 0.12); }
+.dof-btn.active.x { color: #fca5a5; border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.1); }
+.dof-btn.active.y { color: #86efac; border-color: rgba(34, 197, 94, 0.5); background: rgba(34, 197, 94, 0.1); }
+.dof-btn.active.z { color: #93c5fd; border-color: rgba(59, 130, 246, 0.5); background: rgba(59, 130, 246, 0.1); }
+
+/* ============ FLOATING MARKER EDITOR ============ */
+.float-panel {
+  position: fixed;
+  z-index: 300;
+  transform: translate(18px, -50%);
+  width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  background: var(--bg-glass);
+  backdrop-filter: blur(var(--blur));
+  -webkit-backdrop-filter: blur(var(--blur));
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+}
+.float-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.float-title {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.float-x {
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.float-x:hover { color: var(--text-primary); }
+.float-sub {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--text-tertiary);
+}
+.dof-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+.float-note {
+  font-size: 9px;
+  color: var(--text-tertiary);
+  line-height: 1.4;
+}
+.float-remove {
+  margin-top: 2px;
+  padding: 7px;
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  border-radius: var(--radius-sm);
+  background: rgba(239, 68, 68, 0.08);
+  color: var(--accent-rose);
+  font-family: var(--font-body);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+.float-remove:hover { background: rgba(239, 68, 68, 0.18); }
+
+.field-hint {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  line-height: 1.5;
+}
+
+/* Per-marker cards */
+.marker-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-glass);
+  border-left: 2px solid var(--border-glass);
+  border-radius: var(--radius-md);
+  background: var(--bg-control);
+}
+.marker-card.support { border-left-color: var(--accent-support); }
+.marker-card.load { border-left-color: var(--accent-load); }
+
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.card-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.card-dot.fixed { background: var(--accent-support); }
+.card-dot.load { background: var(--accent-load); }
+.card-title {
+  flex: 1;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.card-del {
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  transition: all var(--transition);
+}
+.card-del:hover { color: var(--accent-rose); background: rgba(239, 68, 68, 0.1); }
+
+.card-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.card-row-label {
+  font-size: 10px;
+  color: var(--text-tertiary);
+  min-width: 56px;
+}
+.card-mini {
+  border: 1px solid var(--border-glass);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 10px;
+  font-family: var(--font-mono);
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all var(--transition);
+}
+.card-mini:hover { color: var(--accent); border-color: rgba(59, 130, 246, 0.4); }
+
+.inline-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--border-glass);
+  border-radius: var(--radius-md);
+  background: var(--bg-control);
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-family: var(--font-body);
+  font-size: 12px;
+  transition: all var(--transition);
+}
+
+.inline-toggle.active {
+  border-color: rgba(59, 130, 246, 0.4);
+  color: var(--text-primary);
+}
+
+.inline-toggle .check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border-glass);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.inline-toggle.active .check {
+  border-color: var(--accent);
 }
 
 /* ============ BUTTONS ============ */

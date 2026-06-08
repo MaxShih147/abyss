@@ -2,16 +2,31 @@ import { defineStore } from 'pinia'
 import { ref, shallowRef } from 'vue'
 import * as THREE from 'three'
 
+export interface Dof6 {
+  dx: boolean
+  dy: boolean
+  dz: boolean
+  rx: boolean
+  ry: boolean
+  rz: boolean
+}
+
+export function fullyFixed(): Dof6 {
+  return { dx: true, dy: true, dz: true, rx: true, ry: true, rz: true }
+}
+
 export interface FixedSupport {
   id: string
   position: THREE.Vector3
   normal: THREE.Vector3
+  dofs: Dof6   // constrained DOFs (rx/ry/rz only meaningful for shell/beam models)
 }
 
 export interface LoadVector {
   id: string
   position: THREE.Vector3
   direction: THREE.Vector3
+  normal: THREE.Vector3   // surface normal at placement (for "reset to normal")
   magnitude: number
 }
 
@@ -74,15 +89,26 @@ export const useRitualStore = defineStore('ritual', () => {
     mode.value = m
   }
 
-  function addFixedSupport(position: THREE.Vector3, normal: THREE.Vector3): string {
+  function addFixedSupport(position: THREE.Vector3, normal: THREE.Vector3, dofs?: Dof6): string {
     const id = genId()
-    fixedSupports.value.push({ id, position: position.clone(), normal: normal.clone() })
+    fixedSupports.value.push({
+      id,
+      position: position.clone(),
+      normal: normal.clone(),
+      dofs: dofs ? { ...dofs } : fullyFixed(),
+    })
     return id
   }
 
-  function addLoadVector(position: THREE.Vector3, direction: THREE.Vector3, magnitude = 1.0): string {
+  function addLoadVector(position: THREE.Vector3, direction: THREE.Vector3, magnitude = 1.0, normal?: THREE.Vector3): string {
     const id = genId()
-    loadVectors.value.push({ id, position: position.clone(), direction: direction.clone(), magnitude })
+    loadVectors.value.push({
+      id,
+      position: position.clone(),
+      direction: direction.clone(),
+      normal: (normal ?? direction).clone(),
+      magnitude,
+    })
     return id
   }
 
